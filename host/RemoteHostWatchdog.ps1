@@ -988,6 +988,20 @@ function ConvertTo-DailyLocalDateTime {
     } catch { return $null }
 }
 
+function Get-DailySortTime {
+    <#
+        Gunluk rapor listelerini KRONOLOJIK siralamak icin tek bir zaman anahtari.
+        ConvertFrom-Json bazi ortamlarda ISO degeri DateTime nesnesine cevirir; bu
+        yuzden deger hem DateTime hem string olabilir. [string]'e cevirip yerel
+        kulturle parse etmek "01.12.2026" gibi degerleri ay/gun karistirabilir;
+        ConvertTo-DailyLocalDateTime iki tipi de dogru ele alir.
+    #>
+    param($Value, [datetime]$Fallback = [datetime]::MaxValue)
+    $t = ConvertTo-DailyLocalDateTime $Value
+    if ($t) { return $t }
+    return $Fallback
+}
+
 function Get-DailyDigest {
     <#
         Gunluk insan-dili ozetini mevcut host gunlugu + kesinti raporlarindan kurar.
@@ -1221,8 +1235,15 @@ function Get-DailyDigest {
         }
     }
 
-    $incidents = @($incidents | Sort-Object { try { [datetime]::Parse([string]$_.startedAt, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind) } catch { [datetime]::MaxValue } })
-    $reboots = @($reboots | Sort-Object { [datetime]::Parse([string]$_.at, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind) })
+    <#
+        KRONOLOJIK SIRA (eskiden yeniye). Yalnizca baslangic zamani esas alinir;
+        ayni saniyede baslayan iki olay bitis zamanina gore siralanir. Boylece
+        rapor her zaman "geçmişten bugüne" okunur, sayisal bir buyukluge gore degil.
+    #>
+    $incidents = @($incidents | Sort-Object `
+        { Get-DailySortTime $_.startedAt }, `
+        { Get-DailySortTime $_.endedAt })
+    $reboots = @($reboots | Sort-Object { Get-DailySortTime $_.at })
     <#
         KESINTI SURE ETIKETI: "Ag bilgileri" ve "Onemli olaylar" bolumleri ayni
         etiketi kullanir; bir kez hesaplanip olaya yazilir.
@@ -1260,19 +1281,53 @@ function Get-DailyDigest {
         $rebootBreakdown = ' (' + ($parts -join ', ') + ')'
     }
     <#
-        KAPSAM NOTU: Rapor dun 00:00'ten baslar; ozet metni (paneldeki "Gunluk
-        ozet" karti bunu gosterir) hangi pencerenin sayildigini belirtmeli,
-        yoksa "gece olaylari yok" izlenimi olusur.
+        REBOOT SAATLERI OZETTE. Sayi tek basina "ne zaman oldu?" sorusunu
+        cevaplamiyor; paneldeki gunluk ozet metninde de saatler gorunsun.
+        Ayni gun icindeki reboot'lar "HH:mm", onceki gune sarkanlar
+        "dd.MM HH:mm" olarak yazilir; kaynak kisa etiketle belirtilir.
     #>
-    $scopeNote = ''
-    try { if ($PeriodStart.Date -ne $PeriodEnd.Date) { $scopeNote = " (" + $PeriodStart.ToString('dd.MM HH:mm') + "'ten beri)" } } catch { }
-    if ($incidentCount -eq 0 -and $rebootCount -eq 0) {
-        $headline = 'Rapor döneminde kayda değer ağ kesintisi veya gerçek yeniden başlatma görülmedi.' + $scopeNote
-    } elseif ($CurrentOk -and @($incidents | Where-Object { -not $_.recovered }).Count -eq 0) {
-        $headline = "$incidentCount ağ olayı görüldü; $rebootCount gerçek yeniden başlatma oldu$rebootBreakdown.$scopeNote Rapor hazırlanırken bağlantı ve kontroller sağlıklı."
-    } else {
-        $headline = "$incidentCount ağ olayı ve $rebootCount gerçek yeniden başlatma kaydedildi$rebootBreakdown.$scopeNote Rapor hazırlanırken sistemde hâlâ kontrol edilmesi gereken durum var."
+    $rebootTimes = ''
+    if ($rebootCount -gt 0) {
+        $timeLabels = @()
+        foreach ($r in $reboots) {
+            $rt = ConvertTo-DailyLocalDateTime $r.at
+            if (-not $rt) { continue }
+            $fmt = if ($rt.Date -eq $PeriodEnd.Date) { $rt.ToString('HH:mm') } else { $rt.ToString('dd.MM HH:mm') }
+            $srcLabel = switch ([string]$r.source) {
+                'otomatik' { 'otomatik' }
+                'elle' { 'elle' }
+                default { 'kaynağı bilinmiyor' }
+            }
+            $timeLabels += ($fmt + ' (' + $srcLabel + ')')
+        }
+        if ($timeLabels.Count -gt 0) { $rebootTimes = 'Yeniden başlatma saatleri: ' + ($timeLabels -join ', ') + '.' }
     }
+    <#
+        KAPSAM / DURUM SATIRLARI. Ozet metni tek uzun cumle olarak panelde
+        okunmuyordu; satirlara ayrilir. Panel her satiri "Etiket: deger"
+        biciminde kalin etiketle gosterir.
+    #>
+    $periodLine = ''
+    try { $periodLine = 'Dönem: ' + $PeriodStart.ToString('dd.MM HH:mm') + ' – ' + $PeriodEnd.ToString('dd.MM HH:mm') } catch { }
+    $openIncidentCount = @($incidents | Where-Object { -not $_.recovered }).Count
+    $healthyNow = ($CurrentOk -and $openIncidentCount -eq 0)
+    if ($incidentCount -eq 0 -and $rebootCount -eq 0) {
+        $summaryLine = 'Rapor döneminde kayda değer ağ kesintisi veya gerçek yeniden başlatma görülmedi.'
+    } elseif ($healthyNow) {
+        $summaryLine = "$incidentCount ağ olayı görüldü; $rebootCount gerçek yeniden başlatma oldu$rebootBreakdown."
+    } else {
+        $summaryLine = "$incidentCount ağ olayı ve $rebootCount gerçek yeniden başlatma kaydedildi$rebootBreakdown."
+    }
+    $statusLine = $(if ($healthyNow) {
+            'Durum: Bağlantı ve kontroller sağlıklı.'
+        } else {
+            'Durum: Sistemde hâlâ kontrol edilmesi gereken durum var.'
+        })
+    $headlineLines = @($summaryLine)
+    if ($periodLine) { $headlineLines += $periodLine }
+    if ($rebootTimes) { $headlineLines += $rebootTimes }
+    $headlineLines += $statusLine
+    $headline = $headlineLines -join "`r`n"
 
     $md = New-Object System.Collections.ArrayList
     [void]$md.Add("# Günlük durum özeti — $HostName")
@@ -1282,7 +1337,8 @@ function Get-DailyDigest {
     [void]$md.Add('')
     [void]$md.Add('## Kısa özet')
     [void]$md.Add('')
-    [void]$md.Add($headline)
+    [void]$md.Add(([string]$headline -replace "`r?`n", "  `r`n"))
+    [void]$md.Add('')
     if ($CurrentSummary) { [void]$md.Add(('Son kontrol: ' + $CurrentSummary)) }
     [void]$md.Add('')
     <#
@@ -1708,7 +1764,14 @@ function Get-MonthlyStats {
     $dayRows = New-Object System.Collections.ArrayList
     $dayMap = @{}
     $dayCount = 1
-    try { $dayCount = [int][Math]::Ceiling(($PeriodEnd.Date - $PeriodStart.Date).TotalDays) + 1 } catch { $dayCount = 1 }
+    <#
+        GUN SAYISI: donemin gercek uzunlugu. ONCEDEN ($PeriodEnd.Date -
+        $PeriodStart.Date) + 1 kullaniliyordu; ay kapanisi tam 00:00 oldugunda
+        (01.11 00:00) bir sonraki ayin ilk gunu de tabloya ekleniyordu
+        (Ekim raporunda 2026-11-01 satiri). Ceil farki, tam gun sinirinda
+        fazladan gun uretmez.
+    #>
+    try { $dayCount = [int][Math]::Ceiling(($PeriodEnd - $PeriodStart).TotalDays) } catch { $dayCount = 1 }
     if ($dayCount -lt 1) { $dayCount = 1 }
     if ($dayCount -gt 400) { $dayCount = 400 }
     for ($d = 0; $d -lt $dayCount; $d++) {
@@ -1776,17 +1839,21 @@ function Get-MonthlyStats {
     }
 
     # ---------- OZET ----------
-    $summary = "$incidentCount ariza, $rebootCount yeniden baslatma"
+    <#  Panelde tek uzun cumle yerine satirlar halinde gosterilir; UI "Etiket:"
+        kismini kalin yazar. Markdown tarafinda da satir sonlari korunur. #>
+    $summaryLine = "$incidentCount arıza, $rebootCount yeniden başlatma"
     if ($rebootCount -gt 0) {
         $parts = @()
         if ($autoRebootCount -gt 0) { $parts += "$autoRebootCount otomatik" }
         if ($manualRebootCount -gt 0) { $parts += "$manualRebootCount elle/dış kaynak" }
         if ($unknownRebootCount -gt 0) { $parts += "$unknownRebootCount kaynağı bilinmiyor" }
-        $summary += ' (' + ($parts -join ', ') + ')'
+        $summaryLine += ' (' + ($parts -join ', ') + ')'
     }
-    $summary += '; elle kapatma/acma ' + $manualRebootCount + ' kez'
-    if ($inferredRebootCount -gt 0) { $summary += " ($inferredRebootCount restart kaynagi log analizinden cikarildi)" }
-    if ($ManualRepairCount -gt 0) { $summary += ', elle ag onarimi ' + $ManualRepairCount + ' kez' }
+    $summaryLines = @($summaryLine + '.')
+    $summaryLines += ('Elle kapatma/açma: ' + $manualRebootCount + ' kez.')
+    if ($inferredRebootCount -gt 0) { $summaryLines += "($inferredRebootCount restart kaynağı log analizinden çıkarıldı)." }
+    if ($ManualRepairCount -gt 0) { $summaryLines += ('Elle ağ onarımı: ' + $ManualRepairCount + ' kez.') }
+    $summary = $summaryLines -join "`r`n"
 
     # ---------- MARKDOWN ----------
     $classLabels = @{
@@ -1804,7 +1871,7 @@ function Get-MonthlyStats {
     [void]$md.Add('')
     [void]$md.Add('## Kısa özet')
     [void]$md.Add('')
-    [void]$md.Add(($summary + '.'))
+    [void]$md.Add(([string]$summary -replace "`r?`n", "  `r`n"))
     [void]$md.Add('')
     [void]$md.Add('## Sayaçlar')
     [void]$md.Add('')
@@ -1864,7 +1931,13 @@ function Get-MonthlyStats {
     [void]$md.Add('')
     [void]$md.Add('## En sorunlu günler')
     [void]$md.Add('')
+    <#
+        EN SORUNLU GUNLER: once sayiya gore en kotu 5 gun secilir, sonra liste
+        ESKIDEN YENIYE siralanir. ONCEDEN dogrudan sayiya gore yaziliyordu
+        (30, 21, 18, 13...) ve rapor "geçmişten bugüne" okunmuyordu.
+    #>
     $top = @($dayRows | Where-Object { [int]$_.incidents -gt 0 } | Sort-Object incidents, reboots -Descending | Select-Object -First 5)
+    $top = @($top | Sort-Object { [string]$_.date })
     if ($top.Count -eq 0) {
         [void]$md.Add('- Arıza kaydı olmayan dönem.')
     } else {

@@ -422,6 +422,81 @@ function Get-Json {
     try { return (Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { return $null }
 }
 
+function Get-ReportFiles {
+    <#  diag klasorundeki gecmis rapor dosyalari. Sadece TAM adli dosyalar
+        alinir; "daily-2026-10-17.md.pre-1.3.16" gibi yedekler listeye girmez.
+        En yeni dosya basta olacak sekilde ada gore ters siralanir (tarih
+        formatli adlar sozluk sirasinda da dogru siralanir). #>
+    param([ValidateSet('daily', 'monthly')][string]$Kind)
+    $dir = Join-Path $HostData 'diag'
+    if (-not (Test-Path -LiteralPath $dir)) { return @() }
+    $pattern = $(if ($Kind -eq 'daily') { '^daily-\d{4}-\d{2}-\d{2}\.md$' } else { '^monthly-\d{4}-\d{2}\.md$' })
+    return @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match $pattern } |
+        Sort-Object Name -Descending)
+}
+
+function Get-ReportLabel {
+    <#  Acilir listede dosya adi yerine okunur tarih gosterir. #>
+    param([System.IO.FileInfo]$File, [ValidateSet('daily', 'monthly')][string]$Kind)
+    $name = [string]$File.Name
+    if ($Kind -eq 'daily' -and $name -match '^daily-(\d{4})-(\d{2})-(\d{2})\.md$') {
+        return ($Matches[3] + '.' + $Matches[2] + '.' + $Matches[1])
+    }
+    if ($Kind -eq 'monthly' -and $name -match '^monthly-(\d{4})-(\d{2})\.md$') {
+        $months = @('Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık')
+        $mi = [int]$Matches[2] - 1
+        if ($mi -ge 0 -and $mi -lt $months.Count) { return ($months[$mi] + ' ' + $Matches[1]) }
+        return ($Matches[2] + '.' + $Matches[1])
+    }
+    return $name
+}
+
+function Get-ComboReportPath {
+    <#  WPF'te SelectedValue bazi durumlarda nesne dondurebilir; once secili
+        ogenin Path alanini, sonra SelectedValue'yu dener. #>
+    param($Combo)
+    if (-not $Combo) { return '' }
+    try {
+        $item = $Combo.SelectedItem
+        if ($item -and $item.PSObject.Properties['Path']) { return [string]$item.Path }
+    } catch { }
+    try { return [string]$Combo.SelectedValue } catch { return '' }
+}
+
+function Sync-ReportCombo {
+    <#  Gecmis rapor listesini acilir kutuya doldurur. Liste degismediyse
+        dokunmaz; boylece 20 saniyelik yenileme kullanicinin sectigi eski
+        raporu sifirlamaz. Yeni dosya geldiginde secim korunur. #>
+    param($Combo, [object[]]$Files, [ValidateSet('daily', 'monthly')][string]$Kind)
+    if (-not $Combo) { return }
+    $paths = @($Files | ForEach-Object { [string]$_.FullName })
+    $sig = $paths -join '|'
+    if ([string]$Combo.Tag -eq $sig) { return }
+    $selected = Get-ComboReportPath $Combo
+    $items = @($Files | ForEach-Object { [pscustomobject]@{ Label = (Get-ReportLabel $_ $Kind); Path = [string]$_.FullName } })
+    try { $Combo.ItemsSource = $null } catch { }
+    try { $Combo.DisplayMemberPath = 'Label'; $Combo.SelectedValuePath = 'Path' } catch { }
+    $Combo.ItemsSource = $items
+    $Combo.Tag = $sig
+    if ($selected) {
+        foreach ($it in $items) {
+            if ([string]$it.Path -eq $selected) { $Combo.SelectedValue = $selected; return }
+        }
+    }
+    if ($items.Count -gt 0) { $Combo.SelectedIndex = 0 }
+}
+
+function Get-SelectedReportPath {
+    <#  Once acilir listedeki secimi, yoksa dugmenin Tag'indeki son raporu
+        dondurur. Boylece eski surumlerde oldugu gibi son rapor da acilabilir. #>
+    param($Combo, [string]$Fallback)
+    $p = Get-ComboReportPath $Combo
+    if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+    if ($Fallback -and (Test-Path -LiteralPath $Fallback)) { return $Fallback }
+    return ''
+}
+
 function Get-HostConfig {
     $cfg = [ordered]@{
         IntervalMinutes = 5;         RestartPolicy = 'blackout'; BlackoutEnabled = $true; BlackoutStart = 18; BlackoutEnd = 8
@@ -992,22 +1067,26 @@ $Xaml = @'
             <Border x:Name="DailyReportCard" Style="{StaticResource CardStyle}" Margin="0,4,0,10">
               <StackPanel>
                 <Grid Margin="0,0,0,6">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="150"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <TextBlock Grid.Column="0" Text="Günlük özet" Style="{StaticResource H2}" VerticalAlignment="Center"/>
-                  <Button x:Name="BtnOpenDailyReport" Grid.Column="1" Content="Raporu aç" Style="{StaticResource Btn}" Padding="12,5"/>
+                  <ComboBox x:Name="CmbDailyReport" Grid.Column="1" Margin="8,0" MinWidth="130" FontSize="11" Padding="4,2"
+                            VerticalAlignment="Center" ToolTip="Geçmiş günlük raporlardan birini seçin"/>
+                  <Button x:Name="BtnOpenDailyReport" Grid.Column="2" Content="Raporu aç" Style="{StaticResource Btn}" Padding="12,5"/>
                 </Grid>
-                <TextBlock x:Name="TxtDailySummary" Text="İlk günlük özet, her gün saat 08:00 sonrasında otomatik hazırlanır." Style="{StaticResource Small}" TextWrapping="Wrap"/>
+                <TextBlock x:Name="TxtDailySummary" Text="İlk günlük özet, her gün saat 08:00 sonrasında otomatik hazırlanır." Style="{StaticResource Small}" TextWrapping="Wrap" LineHeight="18" LineStackingStrategy="BlockLineHeight"/>
                 <TextBlock x:Name="TxtDailyReportAt" Text="" Style="{StaticResource Small}" Margin="0,6,0,0" Foreground="{StaticResource Mut}"/>
               </StackPanel>
             </Border>
             <Border x:Name="MonthlyReportCard" Style="{StaticResource CardStyle}" Margin="0,4,0,10">
               <StackPanel>
                 <Grid Margin="0,0,0,6">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="150"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <TextBlock Grid.Column="0" Text="Aylık istatistik" Style="{StaticResource H2}" VerticalAlignment="Center"/>
-                  <Button x:Name="BtnOpenMonthlyReport" Grid.Column="1" Content="Raporu aç" Style="{StaticResource Btn}" Padding="12,5"/>
+                  <ComboBox x:Name="CmbMonthlyReport" Grid.Column="1" Margin="8,0" MinWidth="130" FontSize="11" Padding="4,2"
+                            VerticalAlignment="Center" ToolTip="Geçmiş aylık raporlardan birini seçin"/>
+                  <Button x:Name="BtnOpenMonthlyReport" Grid.Column="2" Content="Raporu aç" Style="{StaticResource Btn}" Padding="12,5"/>
                 </Grid>
-                <TextBlock x:Name="TxtMonthlySummary" Text="İlk aylık istatistik, ayın başından itibaren otomatik hazırlanır." Style="{StaticResource Small}" TextWrapping="Wrap"/>
+                <TextBlock x:Name="TxtMonthlySummary" Text="İlk aylık istatistik, ayın başından itibaren otomatik hazırlanır." Style="{StaticResource Small}" TextWrapping="Wrap" LineHeight="18" LineStackingStrategy="BlockLineHeight"/>
                 <TextBlock x:Name="TxtMonthlyReportAt" Text="" Style="{StaticResource Small}" Margin="0,6,0,0" Foreground="{StaticResource Mut}"/>
               </StackPanel>
             </Border>
@@ -2400,6 +2479,41 @@ function Show-Page {
     if ($Name -eq 'log') { Update-Log }
 }
 
+function Set-SummaryBlock {
+    <#
+        Ozet metnini satirlara ayirip bicimli gosterir: "Etiket: deger"
+        satirlarinda etiket kalin ve soluk, ilk satir parlak, Durum satiri
+        saglikliysa yesil / sorun varsa sari olur.
+    #>
+    param($Block, [string]$Text)
+    if (-not $Block) { return }
+    $Block.Inlines.Clear()
+    $lines = @(([string]$Text) -split "`r?`n")
+    $lineNo = 0
+    foreach ($line in $lines) {
+        if ($lineNo -gt 0) { [void]$Block.Inlines.Add((New-Object System.Windows.Documents.LineBreak)) }
+        $label = ''
+        $value = [string]$line
+        if ($value -match '^([^:]{1,32}):\s*(.*)$') {
+            $label = [string]$Matches[1] + ': '
+            $value = [string]$Matches[2]
+        }
+        if ($label) {
+            $lr = New-Object System.Windows.Documents.Run($label)
+            $lr.FontWeight = [System.Windows.FontWeights]::SemiBold
+            $lr.Foreground = Bx 'Muted'
+            [void]$Block.Inlines.Add($lr)
+        }
+        $vr = New-Object System.Windows.Documents.Run($value)
+        if ($lineNo -eq 0 -and -not $label) { $vr.Foreground = Bx 'Text' }
+        if ($label -eq 'Durum: ') {
+            $vr.Foreground = $(if ($value -match '(?i)sağlıklı') { Bx 'Ok' } else { Bx 'Warn' })
+        }
+        [void]$Block.Inlines.Add($vr)
+        $lineNo++
+    }
+}
+
 function Update-Overview {
     try {
         $st = Get-StatusInfo
@@ -2506,17 +2620,20 @@ function Update-Overview {
         }
         $dailyBox = El $script:Win 'TxtDailySummary'
         if ($dailyBox) {
-            $dailyBox.Text = $(if ($dailySummary) { $dailySummary } else { 'İlk günlük özet, her gün saat 08:00 sonrasında otomatik hazırlanır.' })
+            Set-SummaryBlock -Block $dailyBox -Text $(if ($dailySummary) { $dailySummary } else { 'İlk günlük özet, her gün saat 08:00 sonrasında otomatik hazırlanır.' })
         }
         $dailyTimeBox = El $script:Win 'TxtDailyReportAt'
         if ($dailyTimeBox) {
             $dailyTimeBox.Text = $(if ($dailyAt) { 'Son rapor: ' + $dailyAt } else { 'Henüz günlük rapor oluşturulmadı.' })
         }
         $dailyButton = El $script:Win 'BtnOpenDailyReport'
+        $dailyCombo = El $script:Win 'CmbDailyReport'
+        Sync-ReportCombo -Combo $dailyCombo -Files (Get-ReportFiles 'daily') -Kind 'daily'
         if ($dailyButton) {
-            $dailyButton.Tag = $dailyPath
-            $dailyButton.IsEnabled = ($dailyPath -and (Test-Path -LiteralPath $dailyPath))
-            $dailyButton.ToolTip = $(if ($dailyButton.IsEnabled) { $dailyPath } else { 'Rapor hazır olduğunda burada açılabilir.' })
+            $dailyOpenPath = Get-SelectedReportPath $dailyCombo $dailyPath
+            $dailyButton.Tag = $(if ($dailyOpenPath) { $dailyOpenPath } else { $dailyPath })
+            $dailyButton.IsEnabled = [bool]$dailyOpenPath
+            $dailyButton.ToolTip = $(if ($dailyOpenPath) { $dailyOpenPath } else { 'Rapor hazır olduğunda burada açılabilir.' })
         }
 
         # --- AYLIK İSTATİSTİK ---
@@ -2558,17 +2675,20 @@ function Update-Overview {
         }
         $monthlyBox = El $script:Win 'TxtMonthlySummary'
         if ($monthlyBox) {
-            $monthlyBox.Text = $(if ($monthlySummary) { $monthlySummary } else { 'İlk aylık istatistik, ayın başından itibaren otomatik hazırlanır.' })
+            Set-SummaryBlock -Block $monthlyBox -Text $(if ($monthlySummary) { $monthlySummary } else { 'İlk aylık istatistik, ayın başından itibaren otomatik hazırlanır.' })
         }
         $monthlyTimeBox = El $script:Win 'TxtMonthlyReportAt'
         if ($monthlyTimeBox) {
             $monthlyTimeBox.Text = $(if ($monthlyAt) { 'Son rapor: ' + $monthlyAt } else { 'Henüz aylık istatistik raporu oluşturulmadı.' })
         }
         $monthlyButton = El $script:Win 'BtnOpenMonthlyReport'
+        $monthlyCombo = El $script:Win 'CmbMonthlyReport'
+        Sync-ReportCombo -Combo $monthlyCombo -Files (Get-ReportFiles 'monthly') -Kind 'monthly'
         if ($monthlyButton) {
-            $monthlyButton.Tag = $monthlyPath
-            $monthlyButton.IsEnabled = ($monthlyPath -and (Test-Path -LiteralPath $monthlyPath))
-            $monthlyButton.ToolTip = $(if ($monthlyButton.IsEnabled) { $monthlyPath } else { 'Rapor hazır olduğunda burada açılabilir.' })
+            $monthlyOpenPath = Get-SelectedReportPath $monthlyCombo $monthlyPath
+            $monthlyButton.Tag = $(if ($monthlyOpenPath) { $monthlyOpenPath } else { $monthlyPath })
+            $monthlyButton.IsEnabled = [bool]$monthlyOpenPath
+            $monthlyButton.ToolTip = $(if ($monthlyOpenPath) { $monthlyOpenPath } else { 'Rapor hazır olduğunda burada açılabilir.' })
         }
 
         $env = New-Object System.Collections.ArrayList
@@ -4543,12 +4663,28 @@ function Wire-UI {
     (El $script:Win 'BtnCheck').Add_Click({ Start-ManualCheck })
     (El $script:Win 'BtnRepairNet').Add_Click({ Invoke-NetworkRepair })
     (El $script:Win 'BtnOpenDailyReport').Add_Click({
-            $path = [string](El $script:Win 'BtnOpenDailyReport').Tag
-            if ($path -and (Test-Path -LiteralPath $path)) { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $path + '"') }
+            $btn = El $script:Win 'BtnOpenDailyReport'
+            $path = Get-SelectedReportPath (El $script:Win 'CmbDailyReport') ([string]$btn.Tag)
+            if ($path) { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $path + '"') }
         })
     (El $script:Win 'BtnOpenMonthlyReport').Add_Click({
-            $path = [string](El $script:Win 'BtnOpenMonthlyReport').Tag
-            if ($path -and (Test-Path -LiteralPath $path)) { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $path + '"') }
+            $btn = El $script:Win 'BtnOpenMonthlyReport'
+            $path = Get-SelectedReportPath (El $script:Win 'CmbMonthlyReport') ([string]$btn.Tag)
+            if ($path) { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $path + '"') }
+        })
+    <#  Acilir listede baska bir rapor secilirse dugmenin hedefi/tooltip'i hemen
+        guncellenir; 20 saniyelik yenilemeyi beklemez. #>
+    (El $script:Win 'CmbDailyReport').Add_SelectionChanged({
+            $p = Get-ComboReportPath (El $script:Win 'CmbDailyReport')
+            if (-not $p) { return }
+            $b = El $script:Win 'BtnOpenDailyReport'
+            if ($b) { $b.Tag = $p; $b.ToolTip = $p; $b.IsEnabled = (Test-Path -LiteralPath $p) }
+        })
+    (El $script:Win 'CmbMonthlyReport').Add_SelectionChanged({
+            $p = Get-ComboReportPath (El $script:Win 'CmbMonthlyReport')
+            if (-not $p) { return }
+            $b = El $script:Win 'BtnOpenMonthlyReport'
+            if ($b) { $b.Tag = $p; $b.ToolTip = $p; $b.IsEnabled = (Test-Path -LiteralPath $p) }
         })
     (El $script:Win 'BtnDiag').Add_Click({
             $r = [System.Windows.MessageBox]::Show('Collect-Diagnostics calisacak (okuma modunda, ~40 sn). Devam edilsin mi?', 'RemoteWatchdog', 'YesNo', 'Question')

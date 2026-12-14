@@ -722,7 +722,8 @@ if ($Section -eq 0 -or $Section -eq 1) {
     Ok 'host kontrol paneli kontrolunu etkileşimli oturumda SKIP saymıyor' (($hostText -match 'interactiveSession') -and ($hostText -match 'panel yeni baslatildi \(bekleniyor\)'))
     Ok 'panel kontrol paneli satırında yerel süreci de hesaba katıyor' (($panelText -match 'selfAlive') -and ($panelText -match "İZLENMİYOR"))
     Ok 'panel genel durumda günlük özeti ve raporu aç düğmesini gösterir' (($panelText -match 'x:Name="TxtDailySummary"') -and ($panelText -match 'x:Name="BtnOpenDailyReport"') -and ($panelText -match "BtnOpenDailyReport'\)\.Add_Click"))
-    $digestFns = Get-FnCode $Host_ @('ConvertTo-DailyLocalDateTime', 'Get-DailyDigest')
+    Ok 'panel günlük rapor kartında geçmiş rapor seçimi sunar' (($panelText -match 'x:Name="CmbDailyReport"') -and ($panelText -match 'function Get-ReportFiles') -and ($panelText -match 'function Sync-ReportCombo') -and ($panelText -match "CmbDailyReport'\)\.Add_SelectionChanged"))
+    $digestFns = Get-FnCode $Host_ @('ConvertTo-DailyLocalDateTime', 'Get-DailySortTime', 'Get-DailyDigest')
     foreach ($code in $digestFns) { Invoke-Expression $code }
     $sampleLogs = @(
         '2026-10-16 21:33:54 [ALERT] ANLIK AG SORUNU: Ağ sorunu algılandı. Eksik: IP,DNS. Onarım başlatılıyor.',
@@ -741,6 +742,30 @@ if ($Section -eq 0 -or $Section -eq 1) {
     $dailyIncident = @($dailyTest.Incidents)[0]
     Ok 'günlük rapor kesinti ve gerçek reboot sayısını doğru çıkarıyor' (($dailyTest.IncidentCount -eq 1) -and ($dailyTest.RebootCount -eq 1) -and [bool]$dailyIncident.recovered -and [bool]$dailyIncident.rebooted)
     <#
+        SIRALAMA: "Önemli olaylar" listesi geçmişten bugüne okunmalı. Kesinti
+        raporları dosya sisteminden ters sırada gelebilir; sıralama burada
+        garanti altına alınır (sayısal büyüklüğe göre değil, zamana göre).
+    #>
+    $orderOutages = @(
+        [pscustomobject]@{
+            generated = [datetime]::SpecifyKind([datetime]'2026-10-16T22:10:00', [DateTimeKind]::Local)
+            outageStartUtc = [datetime]::SpecifyKind([datetime]'2026-10-16T22:00:00', [DateTimeKind]::Local)
+            recoveredAt = [datetime]::SpecifyKind([datetime]'2026-10-16T22:05:00', [DateTimeKind]::Local)
+            class = 'upstream'; outcome = 'recovered'
+        },
+        [pscustomobject]@{
+            generated = [datetime]::SpecifyKind([datetime]'2026-10-16T09:10:00', [DateTimeKind]::Local)
+            outageStartUtc = [datetime]::SpecifyKind([datetime]'2026-10-16T09:00:00', [DateTimeKind]::Local)
+            recoveredAt = [datetime]::SpecifyKind([datetime]'2026-10-16T09:05:00', [DateTimeKind]::Local)
+            class = 'upstream'; outcome = 'recovered'
+        }
+    )
+    $orderDaily = Get-DailyDigest -LogLines @() -OutageReports $orderOutages -PeriodStart ([datetime]'2026-10-16T00:00:00') -PeriodEnd ([datetime]'2026-10-17T08:00:00') -CurrentOk $true -CurrentSummary 'Internet=OK' -HostName 'DESKTOP-TEST' -Version 'test'
+    $orderFirst = ConvertTo-DailyLocalDateTime @($orderDaily.Incidents)[0].startedAt
+    $orderSecond = ConvertTo-DailyLocalDateTime @($orderDaily.Incidents)[1].startedAt
+    $orderMarkdown = [string]$orderDaily.Markdown
+    Ok 'günlük rapor olayları eskiden yeniye (kronolojik) sıralıyor' (($orderDaily.IncidentCount -eq 2) -and $orderFirst -and $orderSecond -and ($orderFirst -lt $orderSecond) -and ($orderMarkdown.IndexOf('16.10 09:00') -ge 0) -and ($orderMarkdown.IndexOf('16.10 09:00') -lt $orderMarkdown.IndexOf('16.10 22:00')))
+    <#
         21.10 21:43: es zamanli iki dongu ayni acilisi iki kez "makine yeniden acildi"
         diye yazdi; rapor tek restart'i "2 gercek yeniden baslatma" olarak sayiyordu.
         Ayni acilis damgasi tekilleştirilir.
@@ -754,6 +779,7 @@ if ($Section -eq 0 -or $Section -eq 1) {
     $dupDaily = Get-DailyDigest -LogLines $dupRebootLogs -OutageReports @() -PeriodStart ([datetime]'2026-10-21T00:00:00') -PeriodEnd ([datetime]'2026-10-22T11:00:00') -CurrentOk $true -CurrentSummary 'Internet=OK' -HostName 'DESKTOP-TEST' -Version 'test'
     Ok 'günlük rapor aynı açılışı iki kez saymıyor (tek restart)' (($dupDaily.RebootCount -eq 1) -and ([regex]::Matches($dupDaily.Markdown, 'reboot tamamland').Count -eq 1))
     Ok 'günlük özet tek restart sayısını doğru yazıyor' ($dupDaily.Summary -match '1 gerçek yeniden başlatma')
+    Ok 'günlük özet restart saatini ve kaynağını yazıyor' (($dupDaily.Summary -match 'Yeniden başlatma saatleri: 21\.10 21:43') -and ($dupDaily.Summary -match '\(elle\)'))
     $ikiRebootLogs = @(
         '2026-10-21 10:00:00 [INFO] makine yeniden acildi; restart butceye yazildi (1/5) | acilis=2026-10-21T07:00:00.0000000Z',
         '2026-10-21 21:43:35 [INFO] makine yeniden acildi; restart butceye yazildi (2/5) | acilis=2026-10-21T18:42:23.5000000Z'
@@ -770,6 +796,7 @@ if ($Section -eq 0 -or $Section -eq 1) {
     )
     $autoRebootDaily = Get-DailyDigest -LogLines $autoRebootLogs -OutageReports @() -PeriodStart ([datetime]'2026-10-21T00:00:00') -PeriodEnd ([datetime]'2026-10-22T11:00:00') -CurrentOk $true -CurrentSummary 'Internet=OK' -HostName 'DESKTOP-TEST' -Version 'test'
     Ok 'otomatik reboot raporda otomatik olarak etiketleniyor' (([string]$autoRebootDaily.Reboots[0].source -eq 'otomatik') -and ($autoRebootDaily.Markdown -match 'otomatik — watchdog') -and ($autoRebootDaily.Summary -match '1 otomatik'))
+    Ok 'günlük özet otomatik restart saatini kaynağıyla yazıyor' ($autoRebootDaily.Summary -match 'Yeniden başlatma saatleri: 21\.10 10:00 \(otomatik\)')
     $elleRebootLogs = @(
         '2026-10-21 11:00:00 [INFO] makine yeniden acildi; otomatik restart degil, butceye yazilmadi | acilis=2026-10-21T08:00:00.0000000Z | kaynak=elle'
     )
@@ -846,7 +873,8 @@ if ($Section -eq 0 -or $Section -eq 1) {
     )
     $scopeDaily = Get-DailyDigest -LogLines $scopeLogs -OutageReports @() -PeriodStart ([datetime]'2026-10-15T00:00:00') -PeriodEnd ([datetime]'2026-10-16T08:00:00') -CurrentOk $true -CurrentSummary 'Internet=OK' -HostName 'DESKTOP-TEST' -Version 'test'
     Ok 'günlük rapor dünkü 00:00''dan itibaren gece olaylarını kapsıyor' (($scopeDaily.IncidentCount -eq 1) -and ($scopeDaily.Markdown -match '15\.10 23:50'))
-    Ok 'günlük özet hangi pencerenin sayıldığını söylüyor' ($scopeDaily.Summary -match "15\.10 00:00'ten beri")
+    Ok 'günlük özet hangi pencerenin sayıldığını söylüyor' ($scopeDaily.Summary -match 'Dönem: 15\.10 00:00 – 16\.10 08:00')
+    Ok 'günlük özet satırlı ve etiketli biçimde geliyor' (($scopeDaily.Summary -match "`r`nDönem: ") -and ($scopeDaily.Summary -match "`r`nDurum: "))
     $flapLogs = @(
         '2026-10-16 09:19:12 [ALERT] ANLIK AG SORUNU: Ağ sorunu. Eksik: IP. Onarım başlatılıyor.',
         '2026-10-16 09:20:02 [INFO] SONUC: tum kontroller tamam.',
@@ -961,6 +989,7 @@ if ($Section -eq 0 -or $Section -eq 1) {
     Ok 'host aylık raporu normal watchdog çevriminde çağrılır, -Check kirletmez' ($hostText -match '(?s)if \(-not \$Check\) \{\s*try \{ \$null = Write-DailyReport[\s\S]{0,400}?Write-MonthlyReport')
     Ok 'host aylık rapor özetini last-run.json içine koyar' (($hostText -match 'monthlyReportPath = \[string\]\$state\.LastMonthlyReport') -and ($hostText -match 'monthlySummary = \[string\]\$state\.LastMonthlySummary'))
     Ok 'panel aylık istatistik kartını ve raporu aç düğmesini gösterir' (($panelText -match 'x:Name="TxtMonthlySummary"') -and ($panelText -match 'x:Name="BtnOpenMonthlyReport"') -and ($panelText -match "BtnOpenMonthlyReport'\)\.Add_Click"))
+    Ok 'panel aylık rapor kartında geçmiş rapor seçimi sunar' (($panelText -match 'x:Name="CmbMonthlyReport"') -and ($panelText -match "CmbMonthlyReport'\)\.Add_SelectionChanged"))
     Ok 'panel aylık sayaç kutularını gösteriyor' (($panelText -match 'x:Name="TxtMonthlyIncidentCount"') -and ($panelText -match 'x:Name="TxtMonthlyAutoRebootCount"') -and ($panelText -match 'x:Name="TxtMonthlyManualRebootCount"'))
     Ok 'Contract aylık rapor alanlarını eski JSON için varsayılanla tamamlıyor' (($contractText -match 'monthlyReportPath') -and ($contractText -match 'monthlyReportAt') -and ($contractText -match 'monthlySummary'))
     foreach ($code in (Get-FnCode $Host_ @('New-MonthlyDayRow', 'Merge-MonthlyEventList', 'Get-MonthlyStats', 'Get-MonthlyDigest'))) { Invoke-Expression $code }
@@ -975,7 +1004,8 @@ if ($Section -eq 0 -or $Section -eq 1) {
     $monthTest = Get-MonthlyDigest -LogLines $monthLogs -OutageReports @() -PeriodStart ([datetime]'2026-11-01T00:00:00') -PeriodEnd ([datetime]'2026-11-30T23:59:00') -HostName 'DESKTOP-TEST' -Version 'test'
     Ok 'aylık rapor arıza sayısını doğru çıkarıyor' ($monthTest.IncidentCount -eq 1)
     Ok 'aylık rapor otomatik ve elle restartı ayırıyor' (($monthTest.RebootCount -eq 2) -and ($monthTest.AutoRebootCount -eq 1) -and ($monthTest.ManualRebootCount -eq 1) -and ($monthTest.UnknownRebootCount -eq 0))
-    Ok 'aylık rapor elle aç-kapa sayısını özet metnine yazıyor' (($monthTest.ManualRebootCount -eq 1) -and ($monthTest.Summary -match 'elle kapatma/acma 1 kez'))
+    Ok 'aylık rapor elle aç-kapa sayısını özet metnine yazıyor' (($monthTest.ManualRebootCount -eq 1) -and ($monthTest.Summary -match 'Elle kapatma/açma: 1 kez'))
+    Ok 'aylık özet satırlı ve etiketli biçimde geliyor' (($monthTest.Summary -match "`r`nElle kapatma/açma: ") -and ($monthTest.Summary -match 'arıza'))
     Ok 'aylık rapor elle başlatılan ağ onarımını sayıyor' ($monthTest.ManualRepairCount -eq 1)
     Ok 'aylık rapor panelden istenen restartı sayıyor' ($monthTest.PanelRestartCount -eq 1)
     Ok 'aylık rapor kesinti süresini hesaplıyor' (($monthTest.TotalDowntimeMinutes -eq 20) -and ($monthTest.MaxDowntimeMinutes -eq 20) -and ($monthTest.RecoveredCount -eq 1) -and ($monthTest.UnresolvedCount -eq 0))
@@ -983,6 +1013,26 @@ if ($Section -eq 0 -or $Section -eq 1) {
     Ok 'aylık rapor gün bazlı restart dağılımını doğru yazıyor' ((@($monthTest.ByDay | Where-Object { $_.date -eq '2026-11-05' })[0].manualReboots -eq 1) -and (@($monthTest.ByDay | Where-Object { $_.date -eq '2026-11-07' })[0].autoReboots -eq 1))
     Ok 'aylık rapor markdownında sayaç tablosu var' (($monthTest.Markdown -match '## Sayaçlar') -and ($monthTest.Markdown -match 'Arıza \(ağ kesintisi\) \| 1') -and ($monthTest.Markdown -match 'elle kapatma/açma \(dış kaynak\) \| 1'))
     Ok 'aylık rapor günlük dağılım tablosu içeriyor' (($monthTest.Markdown -match '## Günlük dağılım') -and ($monthTest.Markdown -match '\| 2026-11-03 \| 1 \|'))
+    <#
+        AY SINIRI: Ekim raporu 01.10 00:00 - 01.11 00:00 aralığını kapsar; bu
+        31 gündür. Önceden (+1) nedeniyle tabloya 2026-11-01 de ekleniyordu.
+        "En sorunlu günler" ise en kötü 5 gün seçildikten sonra tarihe göre
+        eskiden yeniye yazılmalı.
+    #>
+    $topIncidents = New-Object System.Collections.ArrayList
+    foreach ($spec in @(@('2026-10-05', 5), @('2026-10-20', 2), @('2026-10-10', 3))) {
+        for ($n = 0; $n -lt [int]$spec[1]; $n++) {
+            $s = [datetime]::SpecifyKind(([datetime]$spec[0]).AddHours(10), [DateTimeKind]::Local)
+            [void]$topIncidents.Add([pscustomobject]@{ startedAt = $s.ToString('o'); endedAt = $s.AddMinutes(5).ToString('o'); recovered = $true })
+        }
+    }
+    $topMonth = Get-MonthlyStats -Incidents @($topIncidents) -Reboots @() -PeriodStart ([datetime]'2026-10-01T00:00:00') -PeriodEnd ([datetime]'2026-11-01T00:00:00') -HostName 'DESKTOP-TEST' -Version 'test'
+    $topText = [string]$topMonth.Markdown
+    $idx05 = $topText.IndexOf('- 2026-10-05')
+    $idx10 = $topText.IndexOf('- 2026-10-10')
+    $idx20 = $topText.IndexOf('- 2026-10-20')
+    Ok 'aylık rapor tam ay sınırında fazladan gün eklemiyor' (($topMonth.DayCount -eq 31) -and (@($topMonth.ByDay).Count -eq 31))
+    Ok 'aylık en sorunlu günler eskiden yeniye sıralanıyor' (($idx05 -ge 0) -and ($idx10 -gt $idx05) -and ($idx20 -gt $idx10))
     Ok 'aylık rapor yeniden başlatma kaynaklarını listeliyor' (($monthTest.Markdown -match '## Yeniden başlatma kaynakları') -and ($monthTest.Markdown -match 'elle/dış kaynak — watchdog değil'))
     <#  Kaynak etiketi olmayan eski loglarda kaynak CIKARILIR (log analizi). #>
     $monthLegacyLogs = @(
@@ -1035,7 +1085,7 @@ if ($Section -eq 0 -or $Section -eq 1) {
     Ok 'aylık rapor JSON una sayaçlar yazılıyor' (($null -ne $monthlyJson) -and ($monthlyJson.incidentCount -eq 1) -and ($monthlyJson.autoRebootCount -eq 1) -and ($monthlyJson.manualRebootCount -eq 1) -and ($monthlyJson.manualRepairCount -eq 1) -and ($monthlyJson.month -eq '2026-11'))
     Ok 'aylık rapor dönemi ay başından başlıyor' (($null -ne $monthlyJson) -and (([datetime]$monthlyJson.periodStart).Date -eq ([datetime]'2026-11-01')))
     $monthlyState = Get-State
-    Ok 'aylık rapor state e yazılıyor' (([string]$monthlyState.LastMonthlyReport -eq $monthlyPath) -and ([string]$monthlyState.LastMonthlySummary -match '1 ariza'))
+    Ok 'aylık rapor state e yazılıyor' (([string]$monthlyState.LastMonthlyReport -eq $monthlyPath) -and ([string]$monthlyState.LastMonthlySummary -match '1 arıza'))
     <#  Ay degistiginde onceki ay KAPATILIR (donem ay sonuna sabitlenir). #>
     Set-Content -LiteralPath $script:LogFile -Value @('2026-12-01 09:00:00 [INFO] dongu basladi') -Encoding UTF8
     $null = Write-MonthlyReport -At ([datetime]'2026-12-01T08:00:00')

@@ -176,7 +176,7 @@ The host writes two human-readable report families into `C:\ProgramData\RemoteWa
 | Daily / Günlük | `daily-YYYY-MM-DD.md` + `.json` | Last 24–40 hours: outages, real reboots, network inventory, human-readable diagnosis. / Son 24–40 saat: kesintiler, gerçek yeniden başlatmalar, ağ bilgileri, teşhis. |
 | Monthly / Aylık | `monthly-YYYY-MM.md` + `.json` | Month statistics: how many faults, how many restarts, how many were manual open/close, downtime totals, daily breakdown. / Ay istatistikleri: kaç arıza, kaç restart, kaçı elle aç-kapa, kesinti süreleri, günlük dağılım. |
 
-Both are refreshed daily after 08:00 local time and can be opened from the tray panel ("Genel durum" → *Günlük özet* / *Aylık istatistik* → **Raporu aç**). / İkisi de yerel saatle 08:00 sonrasında günlük olarak yenilenir ve tepsi panelinden açılabilir.
+Both are refreshed daily after 08:00 local time and can be opened from the tray panel ("Genel durum" → *Günlük özet* / *Aylık istatistik* → **Raporu aç**). The dropdown next to each button lists past daily/monthly reports; the daily "Önemli olaylar" list is chronological (oldest first). / İkisi de yerel saatle 08:00 sonrasında günlük olarak yenilenir ve tepsi panelinden açılabilir; düğmenin yanındaki listeden geçmiş raporlar seçilebilir.
 
 ### Türkçe
 
@@ -196,6 +196,8 @@ Host, `C:\ProgramData\RemoteWatchdog\diag` klasörüne iki tane insan dili rapor
 İkisi de yerel saatle 08:00 sonrasında günlük olarak yenilenir; ay değiştiğinde önceki
 ayın raporu kapanır ve sayıları dondurulur. Panelden "Genel durum" sayfasındaki
 **Günlük özet** ve **Aylık istatistik** kartlarındaki "Raporu aç" düğmesiyle açılır.
+Kartlardaki açılır listeden **geçmiş günlük ve aylık raporlar** da seçilip açılabilir.
+Günlük rapordaki "Önemli olaylar" listesi eskiden yeniye (kronolojik) sıralanır.
 
 ## Contributing / Katkı
 

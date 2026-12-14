@@ -4,6 +4,39 @@ Bu dosya s├╝r├╝m bazl─▒ de─şi┼şiklikleri tutar. S├╝r├╝
 panel ve host betikleri bu dosyay─▒ okur (`-Version` ile sorgulanabilir). S├╝r├╝mleme
 [semantic versioning](https://semver.org/lang/tr/) uyumludur.
 
+## [1.3.25] - 2026-12-02
+
+Günlük rapordaki olay listesi artık her zaman eskiden yeniye sıralanıyor;
+panelden geçmiş günlük ve aylık raporlar açılabiliyor.
+
+### 🆕 Eklenen
+
+- **Geçmiş rapor seçimi.** "Genel durum" sayfasındaki **Günlük özet** ve
+  **Aylık istatistik** kartlarında "Raporu aç" düğmesinin yanına bir açılır liste
+  eklendi. `diag` klasöründeki tüm `daily-YYYY-MM-DD.md` ve
+  `monthly-YYYY-MM.md` raporları tarih sırasıyla listelenir; seçilen rapor
+  Not Defteri'nde açılır. Yedek dosyalar (`*.md.pre-*`) listeye girmez.
+- **Günlük özet metninde restart saatleri ve düzenli görünüm.**
+  Paneldeki **Günlük özet** artık özet, dönem, yeniden başlatma saatleri ve durum
+  bilgisini ayrı satırlarda gösterir; etiketler kalın, durum satırı sağlıklıysa
+  yeşil, sorun varsa sarıdır. Gerçek yeniden başlatmaların saati ve kaynağı
+  (otomatik / elle / bilinmiyor) de yazılır.
+- **Aylık özet satırlara ayrıldı.** **Aylık istatistik** metni artık arıza ve
+  restart sayılarını, elle aç-kapa ve elle ağ onarımını ayrı satırlarda gösterir.
+
+### 🐞 Düzeltilen
+
+- **Günlük rapor "Önemli olaylar" sırası.** Olaylar artık yalnızca başlangıç
+  saatine göre **eskiden yeniye** sıralanır; aynı saniyede başlayan olaylar bitiş
+  saatine göre sıralanır. Önceden sıralama, tarih değerinin tipine göre
+  bozulabiliyor ve liste sayısal büyüklüğe göre dizilmiş gibi görünüyordu.
+- **Aylık "En sorunlu günler" sırası.** En kötü 5 gün seçildikten sonra liste
+  tarihe göre eskiden yeniye yazılır (önceden arıza sayısına göre 30, 21, 18...
+  şeklinde diziliyordu).
+- **Aylık "Günlük dağılım" fazladan gün.** Tam ay sınırında (ay kapanışı 00:00)
+  tabloya bir sonraki ayın ilk günü de ekleniyordu; Ekim raporu 31 yerine 32 gün
+  gösteriyordu. Gün sayısı artık dönemin gerçek uzunluğundan hesaplanıyor.
+
 ## [1.3.24] - 2026-11-12
 
 Günlük raporun yanına **aylık istatistik raporu** eklendi: bir ay içinde kaç kez
