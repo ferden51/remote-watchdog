@@ -497,6 +497,31 @@ function Get-SelectedReportPath {
     return ''
 }
 
+function Get-ReportJson {
+    <#  Raporun yanindaki .json kardesini okur (eski raporlarda olmayabilir). #>
+    param([string]$ReportPath)
+    if (-not $ReportPath) { return $null }
+    return (Get-Json ([System.IO.Path]::ChangeExtension($ReportPath, '.json')))
+}
+
+function Format-ReportMoment {
+    <#  JSON'daki ISO zaman damgasini yerel "dd.MM HH:mm" metnine cevirir. #>
+    param($Value)
+    if (-not $Value) { return '' }
+    try {
+        return ([datetime]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime().ToString('dd.MM HH:mm'))
+    } catch { return [string]$Value }
+}
+
+function Get-ReportDateText {
+    <#  JSON yoksa dosya adindan okunur tarih (yedek gosterim). #>
+    param([string]$ReportPath)
+    $name = [System.IO.Path]::GetFileNameWithoutExtension([string]$ReportPath)
+    if ($name -match '^daily-(\d{4})-(\d{2})-(\d{2})$') { return ($Matches[3] + '.' + $Matches[2] + '.' + $Matches[1]) }
+    if ($name -match '^monthly-(\d{4})-(\d{2})$') { return ($Matches[2] + '.' + $Matches[1]) }
+    return $name
+}
+
 function Get-HostConfig {
     $cfg = [ordered]@{
         IntervalMinutes = 5;         RestartPolicy = 'blackout'; BlackoutEnabled = $true; BlackoutStart = 18; BlackoutEnd = 8
@@ -2515,6 +2540,10 @@ function Set-SummaryBlock {
 }
 
 function Update-Overview {
+    # Acilir liste secimi de bu islevi cagirir; 20 sn'lik zamanlayici ile
+    # ust uste binerse iki kez calismasin (ve secim olaylari donguye girmesin).
+    if ($script:UpdatingOverview) { return }
+    $script:UpdatingOverview = $true
     try {
         $st = Get-StatusInfo
         $hj = $st.Host
@@ -2578,6 +2607,10 @@ function Update-Overview {
         $ic.ItemsSource = $cards
         $ic.ItemTemplate = $script:Win.Resources['StatusCard']
 
+        # --- GÜNLÜK İSTATİSTİK ---
+        # Kart, acilir listede SECILI olan raporu gosterir. Kullanici gecmis bir
+        # rapor sectiginde ozet/sayilar/donem de o raporun JSON'undan okunur;
+        # boylece kart ile "Raporu ac" hedefi ayni raporu anlatir.
         $dailySummary = ''
         $dailyAt = ''
         $dailyPath = ''
@@ -2590,45 +2623,60 @@ function Update-Overview {
         $rebootCountBox = El $script:Win 'TxtDailyRebootCount'
         $dailyPeriodBox = El $script:Win 'TxtDailyStatsPeriod'
         $dailyUpdatedBox = El $script:Win 'TxtDailyStatsUpdated'
+        $dailyBox = El $script:Win 'TxtDailySummary'
+        $dailyTimeBox = El $script:Win 'TxtDailyReportAt'
+        $dailyButton = El $script:Win 'BtnOpenDailyReport'
+        $dailyCombo = El $script:Win 'CmbDailyReport'
         if ($incidentCountBox) { $incidentCountBox.Text = '—' }
         if ($rebootCountBox) { $rebootCountBox.Text = '—' }
         if ($dailyPeriodBox) { $dailyPeriodBox.Text = 'Rapor dönemi: 08:00 sonrasında hazırlanır' }
         if ($dailyUpdatedBox) { $dailyUpdatedBox.Text = 'Güncelleme: —' }
+        Sync-ReportCombo -Combo $dailyCombo -Files (Get-ReportFiles 'daily') -Kind 'daily'
+        $dailySelected = Get-ComboReportPath $dailyCombo
+        $dailyShownPath = $dailyPath
+        if ($dailySelected -and (Test-Path -LiteralPath $dailySelected)) { $dailyShownPath = $dailySelected }
+        $dailyIsLatest = $true
+        if ($dailySelected -and $dailyPath) {
+            $dailyIsLatest = [string]::Equals($dailySelected, $dailyPath, [StringComparison]::OrdinalIgnoreCase)
+        }
+        $dailyReport = Get-ReportJson $dailyShownPath
         # Günlük rapor JSON'u incidentCount olarak ayrı kesinti olaylarını,
         # rebootCount olarak da doğrulanmış gerçek restartları tutar.
-        if ($dailyPath) {
-            $dailyJsonPath = [System.IO.Path]::ChangeExtension($dailyPath, '.json')
-            $dailyReport = Get-Json $dailyJsonPath
-            if ($dailyReport) {
-                if ($incidentCountBox -and $dailyReport.PSObject.Properties['incidentCount']) { $incidentCountBox.Text = [string][int]$dailyReport.incidentCount }
-                if ($rebootCountBox -and $dailyReport.PSObject.Properties['rebootCount']) { $rebootCountBox.Text = [string][int]$dailyReport.rebootCount }
-                if ($dailyPeriodBox -and $dailyReport.periodStart -and $dailyReport.periodEnd) {
-                    try {
-                        $periodStart = [datetime]::Parse([string]$dailyReport.periodStart, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
-                        $periodEnd = [datetime]::Parse([string]$dailyReport.periodEnd, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
-                        $dailyPeriodBox.Text = 'Dönem: ' + $periodStart.ToString('dd.MM HH:mm') + ' – ' + $periodEnd.ToString('dd.MM HH:mm')
-                    } catch { $dailyPeriodBox.Text = 'Son günlük rapor' }
-                } elseif ($dailyPeriodBox) { $dailyPeriodBox.Text = 'Son günlük rapor' }
-                if ($dailyUpdatedBox) {
-                    if ($dailyAt) { $dailyUpdatedBox.Text = 'Güncelleme: ' + $dailyAt }
-                    elseif ($dailyReport.generated) {
-                        try { $dailyUpdatedBox.Text = 'Güncelleme: ' + ([datetime]::Parse([string]$dailyReport.generated, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime().ToString('dd.MM HH:mm')) }
-                        catch { $dailyUpdatedBox.Text = 'Son günlük rapor' }
-                    }
-                }
+        if ($dailyReport) {
+            if ($incidentCountBox -and $dailyReport.PSObject.Properties['incidentCount']) { $incidentCountBox.Text = [string][int]$dailyReport.incidentCount }
+            if ($rebootCountBox -and $dailyReport.PSObject.Properties['rebootCount']) { $rebootCountBox.Text = [string][int]$dailyReport.rebootCount }
+            if ($dailyPeriodBox -and $dailyReport.periodStart -and $dailyReport.periodEnd) {
+                try {
+                    $periodStart = [datetime]::Parse([string]$dailyReport.periodStart, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+                    $periodEnd = [datetime]::Parse([string]$dailyReport.periodEnd, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+                    $dailyPeriodBox.Text = 'Dönem: ' + $periodStart.ToString('dd.MM HH:mm') + ' – ' + $periodEnd.ToString('dd.MM HH:mm')
+                } catch { $dailyPeriodBox.Text = $(if ($dailyIsLatest) { 'Son günlük rapor' } else { 'Seçili günlük rapor' }) }
+            } elseif ($dailyPeriodBox) { $dailyPeriodBox.Text = $(if ($dailyIsLatest) { 'Son günlük rapor' } else { 'Seçili günlük rapor' }) }
+            if ($dailyUpdatedBox) {
+                $dailyGenerated = Format-ReportMoment $dailyReport.generated
+                if ($dailyIsLatest -and $dailyAt) { $dailyUpdatedBox.Text = 'Güncelleme: ' + $dailyAt }
+                elseif ($dailyGenerated) { $dailyUpdatedBox.Text = 'Güncelleme: ' + $dailyGenerated }
             }
         }
-        $dailyBox = El $script:Win 'TxtDailySummary'
         if ($dailyBox) {
-            Set-SummaryBlock -Block $dailyBox -Text $(if ($dailySummary) { $dailySummary } else { 'İlk günlük özet, her gün saat 08:00 sonrasında otomatik hazırlanır.' })
+            $dailyText = ''
+            if ($dailyReport -and [string]$dailyReport.summary) { $dailyText = [string]$dailyReport.summary }
+            elseif ($dailyIsLatest -and $dailySummary) { $dailyText = $dailySummary }
+            elseif ($dailyShownPath) { $dailyText = 'Bu rapor için özet bilgisi bulunamadı (rapor JSON eşi yok).' }
+            else { $dailyText = 'İlk günlük özet, her gün saat 08:00 sonrasında otomatik hazırlanır.' }
+            Set-SummaryBlock -Block $dailyBox -Text $dailyText
         }
-        $dailyTimeBox = El $script:Win 'TxtDailyReportAt'
         if ($dailyTimeBox) {
-            $dailyTimeBox.Text = $(if ($dailyAt) { 'Son rapor: ' + $dailyAt } else { 'Henüz günlük rapor oluşturulmadı.' })
+            $dailyMoment = ''
+            if ($dailyReport) { $dailyMoment = Format-ReportMoment $dailyReport.generated }
+            if (-not $dailyMoment) { $dailyMoment = Get-ReportDateText $dailyShownPath }
+            if ($dailyIsLatest -and $dailyAt) { $dailyMoment = $dailyAt }
+            if ($dailyShownPath) {
+                $dailyTimeBox.Text = $(if ($dailyIsLatest) { 'Son rapor: ' } else { 'Seçili rapor: ' }) + $(if ($dailyMoment) { $dailyMoment } else { '—' })
+            } else {
+                $dailyTimeBox.Text = 'Henüz günlük rapor oluşturulmadı.'
+            }
         }
-        $dailyButton = El $script:Win 'BtnOpenDailyReport'
-        $dailyCombo = El $script:Win 'CmbDailyReport'
-        Sync-ReportCombo -Combo $dailyCombo -Files (Get-ReportFiles 'daily') -Kind 'daily'
         if ($dailyButton) {
             $dailyOpenPath = Get-SelectedReportPath $dailyCombo $dailyPath
             $dailyButton.Tag = $(if ($dailyOpenPath) { $dailyOpenPath } else { $dailyPath })
@@ -2638,6 +2686,7 @@ function Update-Overview {
 
         # --- AYLIK İSTATİSTİK ---
         # Aylık rapor JSON'u: arıza / yeniden başlatma sayıları ve kaynak dağılımı.
+        # Günlükte olduğu gibi secili rapor esastır.
         $monthlySummary = ''
         $monthlyAt = ''
         $monthlyPath = ''
@@ -2651,39 +2700,54 @@ function Update-Overview {
         $mManualBox = El $script:Win 'TxtMonthlyManualRebootCount'
         $mPeriodBox = El $script:Win 'TxtMonthlyStatsPeriod'
         $mUpdatedBox = El $script:Win 'TxtMonthlyStatsUpdated'
+        $monthlyBox = El $script:Win 'TxtMonthlySummary'
+        $monthlyTimeBox = El $script:Win 'TxtMonthlyReportAt'
+        $monthlyButton = El $script:Win 'BtnOpenMonthlyReport'
+        $monthlyCombo = El $script:Win 'CmbMonthlyReport'
         if ($mIncBox) { $mIncBox.Text = '—' }
         if ($mAutoBox) { $mAutoBox.Text = '—' }
         if ($mManualBox) { $mManualBox.Text = '—' }
         if ($mPeriodBox) { $mPeriodBox.Text = 'Bu ay: 08:00 sonrasında hazırlanır' }
         if ($mUpdatedBox) { $mUpdatedBox.Text = 'Güncelleme: —' }
-        if ($monthlyPath) {
-            $monthlyJsonPath = [System.IO.Path]::ChangeExtension($monthlyPath, '.json')
-            $monthlyReport = Get-Json $monthlyJsonPath
-            if ($monthlyReport) {
-                if ($mIncBox -and $monthlyReport.PSObject.Properties['incidentCount']) { $mIncBox.Text = [string][int]$monthlyReport.incidentCount }
-                if ($mAutoBox -and $monthlyReport.PSObject.Properties['autoRebootCount']) { $mAutoBox.Text = [string][int]$monthlyReport.autoRebootCount }
-                if ($mManualBox -and $monthlyReport.PSObject.Properties['manualRebootCount']) { $mManualBox.Text = [string][int]$monthlyReport.manualRebootCount }
-                if ($mPeriodBox -and $monthlyReport.month) { $mPeriodBox.Text = 'Bu ay: ' + [string]$monthlyReport.month }
-                if ($mUpdatedBox) {
-                    if ($monthlyAt) { $mUpdatedBox.Text = 'Güncelleme: ' + $monthlyAt }
-                    elseif ($monthlyReport.generated) {
-                        try { $mUpdatedBox.Text = 'Güncelleme: ' + ([datetime]::Parse([string]$monthlyReport.generated, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime().ToString('dd.MM HH:mm')) }
-                        catch { $mUpdatedBox.Text = 'Son aylık rapor' }
-                    }
-                }
+        Sync-ReportCombo -Combo $monthlyCombo -Files (Get-ReportFiles 'monthly') -Kind 'monthly'
+        $monthlySelected = Get-ComboReportPath $monthlyCombo
+        $monthlyShownPath = $monthlyPath
+        if ($monthlySelected -and (Test-Path -LiteralPath $monthlySelected)) { $monthlyShownPath = $monthlySelected }
+        $monthlyIsLatest = $true
+        if ($monthlySelected -and $monthlyPath) {
+            $monthlyIsLatest = [string]::Equals($monthlySelected, $monthlyPath, [StringComparison]::OrdinalIgnoreCase)
+        }
+        $monthlyReport = Get-ReportJson $monthlyShownPath
+        if ($monthlyReport) {
+            if ($mIncBox -and $monthlyReport.PSObject.Properties['incidentCount']) { $mIncBox.Text = [string][int]$monthlyReport.incidentCount }
+            if ($mAutoBox -and $monthlyReport.PSObject.Properties['autoRebootCount']) { $mAutoBox.Text = [string][int]$monthlyReport.autoRebootCount }
+            if ($mManualBox -and $monthlyReport.PSObject.Properties['manualRebootCount']) { $mManualBox.Text = [string][int]$monthlyReport.manualRebootCount }
+            if ($mPeriodBox -and $monthlyReport.month) { $mPeriodBox.Text = $(if ($monthlyIsLatest) { 'Bu ay: ' } else { 'Dönem: ' }) + [string]$monthlyReport.month }
+            if ($mUpdatedBox) {
+                $monthlyGenerated = Format-ReportMoment $monthlyReport.generated
+                if ($monthlyIsLatest -and $monthlyAt) { $mUpdatedBox.Text = 'Güncelleme: ' + $monthlyAt }
+                elseif ($monthlyGenerated) { $mUpdatedBox.Text = 'Güncelleme: ' + $monthlyGenerated }
             }
         }
-        $monthlyBox = El $script:Win 'TxtMonthlySummary'
         if ($monthlyBox) {
-            Set-SummaryBlock -Block $monthlyBox -Text $(if ($monthlySummary) { $monthlySummary } else { 'İlk aylık istatistik, ayın başından itibaren otomatik hazırlanır.' })
+            $monthlyText = ''
+            if ($monthlyReport -and [string]$monthlyReport.summary) { $monthlyText = [string]$monthlyReport.summary }
+            elseif ($monthlyIsLatest -and $monthlySummary) { $monthlyText = $monthlySummary }
+            elseif ($monthlyShownPath) { $monthlyText = 'Bu rapor için özet bilgisi bulunamadı (rapor JSON eşi yok).' }
+            else { $monthlyText = 'İlk aylık istatistik, ayın başından itibaren otomatik hazırlanır.' }
+            Set-SummaryBlock -Block $monthlyBox -Text $monthlyText
         }
-        $monthlyTimeBox = El $script:Win 'TxtMonthlyReportAt'
         if ($monthlyTimeBox) {
-            $monthlyTimeBox.Text = $(if ($monthlyAt) { 'Son rapor: ' + $monthlyAt } else { 'Henüz aylık istatistik raporu oluşturulmadı.' })
+            $monthlyMoment = ''
+            if ($monthlyReport) { $monthlyMoment = Format-ReportMoment $monthlyReport.generated }
+            if (-not $monthlyMoment) { $monthlyMoment = Get-ReportDateText $monthlyShownPath }
+            if ($monthlyIsLatest -and $monthlyAt) { $monthlyMoment = $monthlyAt }
+            if ($monthlyShownPath) {
+                $monthlyTimeBox.Text = $(if ($monthlyIsLatest) { 'Son rapor: ' } else { 'Seçili rapor: ' }) + $(if ($monthlyMoment) { $monthlyMoment } else { '—' })
+            } else {
+                $monthlyTimeBox.Text = 'Henüz aylık istatistik raporu oluşturulmadı.'
+            }
         }
-        $monthlyButton = El $script:Win 'BtnOpenMonthlyReport'
-        $monthlyCombo = El $script:Win 'CmbMonthlyReport'
-        Sync-ReportCombo -Combo $monthlyCombo -Files (Get-ReportFiles 'monthly') -Kind 'monthly'
         if ($monthlyButton) {
             $monthlyOpenPath = Get-SelectedReportPath $monthlyCombo $monthlyPath
             $monthlyButton.Tag = $(if ($monthlyOpenPath) { $monthlyOpenPath } else { $monthlyPath })
@@ -2739,6 +2803,7 @@ function Update-Overview {
 
         try { Update-ActionBarColors } catch { Write-Trace ('genel durum renk guncelleme hatasi: ' + $_.Exception.Message) }
     } catch { Write-Trace ('genel durum yenileme hatasi: ' + $_.Exception.Message) }
+    finally { $script:UpdatingOverview = $false }
 }
 
 function Update-Actions {
@@ -4672,19 +4737,22 @@ function Wire-UI {
             $path = Get-SelectedReportPath (El $script:Win 'CmbMonthlyReport') ([string]$btn.Tag)
             if ($path) { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $path + '"') }
         })
-    <#  Acilir listede baska bir rapor secilirse dugmenin hedefi/tooltip'i hemen
-        guncellenir; 20 saniyelik yenilemeyi beklemez. #>
+    <#  Acilir listede baska bir rapor secilirse karttaki ozet, sayilar, donem
+        ve dugmenin hedefi hemen o rapora gore guncellenir; 20 saniyelik
+        yenilemeyi beklemez. #>
     (El $script:Win 'CmbDailyReport').Add_SelectionChanged({
             $p = Get-ComboReportPath (El $script:Win 'CmbDailyReport')
             if (-not $p) { return }
             $b = El $script:Win 'BtnOpenDailyReport'
             if ($b) { $b.Tag = $p; $b.ToolTip = $p; $b.IsEnabled = (Test-Path -LiteralPath $p) }
+            Update-Overview
         })
     (El $script:Win 'CmbMonthlyReport').Add_SelectionChanged({
             $p = Get-ComboReportPath (El $script:Win 'CmbMonthlyReport')
             if (-not $p) { return }
             $b = El $script:Win 'BtnOpenMonthlyReport'
             if ($b) { $b.Tag = $p; $b.ToolTip = $p; $b.IsEnabled = (Test-Path -LiteralPath $p) }
+            Update-Overview
         })
     (El $script:Win 'BtnDiag').Add_Click({
             $r = [System.Windows.MessageBox]::Show('Collect-Diagnostics calisacak (okuma modunda, ~40 sn). Devam edilsin mi?', 'RemoteWatchdog', 'YesNo', 'Question')

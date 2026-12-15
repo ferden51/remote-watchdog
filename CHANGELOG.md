@@ -4,6 +4,22 @@ Bu dosya s├╝r├╝m bazl─▒ de─şi┼şiklikleri tutar. S├╝r├╝
 panel ve host betikleri bu dosyay─▒ okur (`-Version` ile sorgulanabilir). S├╝r├╝mleme
 [semantic versioning](https://semver.org/lang/tr/) uyumludur.
 
+## [1.3.26] - 2026-12-15
+
+Genel durum sayfasındaki günlük ve aylık rapor kartları artık açılır listede
+seçilen raporu yansıtıyor.
+
+### 🐞 Düzeltilen
+
+- **Seçilen raporun özeti karta yansımıyordu.** **Günlük özet** ve **Aylık
+  istatistik** kartlarındaki açılır listede geçmiş bir dönem seçildiğinde
+  yalnızca "Raporu aç" düğmesinin hedefi değişiyor; karttaki özet, arıza ve
+  yeniden başlatma sayıları, dönem ile güncelleme bilgisi son raporda kalıyordu.
+  Kart artık seçilen raporun yanındaki JSON dosyasından okunuyor ve seçim
+  değiştiği anda yenileniyor (20 saniyelik yenileme beklenmiyor). JSON eşi
+  olmayan eski raporlarda özet yerine bilgilendirme, tarih ise dosya adından
+  gösterilir.
+
 ## [1.3.25] - 2026-12-02
 
 Günlük rapordaki olay listesi artık her zaman eskiden yeniye sıralanıyor;

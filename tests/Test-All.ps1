@@ -723,6 +723,8 @@ if ($Section -eq 0 -or $Section -eq 1) {
     Ok 'panel kontrol paneli satırında yerel süreci de hesaba katıyor' (($panelText -match 'selfAlive') -and ($panelText -match "İZLENMİYOR"))
     Ok 'panel genel durumda günlük özeti ve raporu aç düğmesini gösterir' (($panelText -match 'x:Name="TxtDailySummary"') -and ($panelText -match 'x:Name="BtnOpenDailyReport"') -and ($panelText -match "BtnOpenDailyReport'\)\.Add_Click"))
     Ok 'panel günlük rapor kartında geçmiş rapor seçimi sunar' (($panelText -match 'x:Name="CmbDailyReport"') -and ($panelText -match 'function Get-ReportFiles') -and ($panelText -match 'function Sync-ReportCombo') -and ($panelText -match "CmbDailyReport'\)\.Add_SelectionChanged"))
+    Ok 'panel seçili günlük raporun özetini/sayılarını kartta gösterir' (($panelText -match '\$dailySelected = Get-ComboReportPath \$dailyCombo') -and ($panelText -match '\$dailyReport = Get-ReportJson \$dailyShownPath') -and ($panelText -match 'Set-SummaryBlock -Block \$dailyBox -Text \$dailyText'))
+    Ok 'panel günlük rapor seçimi değişince kartı hemen yeniler' ($panelText -match "(?s)CmbDailyReport'\)\.Add_SelectionChanged\(\{[\s\S]{0,600}?Update-Overview")
     $digestFns = Get-FnCode $Host_ @('ConvertTo-DailyLocalDateTime', 'Get-DailySortTime', 'Get-DailyDigest')
     foreach ($code in $digestFns) { Invoke-Expression $code }
     $sampleLogs = @(
@@ -990,6 +992,8 @@ if ($Section -eq 0 -or $Section -eq 1) {
     Ok 'host aylık rapor özetini last-run.json içine koyar' (($hostText -match 'monthlyReportPath = \[string\]\$state\.LastMonthlyReport') -and ($hostText -match 'monthlySummary = \[string\]\$state\.LastMonthlySummary'))
     Ok 'panel aylık istatistik kartını ve raporu aç düğmesini gösterir' (($panelText -match 'x:Name="TxtMonthlySummary"') -and ($panelText -match 'x:Name="BtnOpenMonthlyReport"') -and ($panelText -match "BtnOpenMonthlyReport'\)\.Add_Click"))
     Ok 'panel aylık rapor kartında geçmiş rapor seçimi sunar' (($panelText -match 'x:Name="CmbMonthlyReport"') -and ($panelText -match "CmbMonthlyReport'\)\.Add_SelectionChanged"))
+    Ok 'panel seçili aylık raporun özetini/sayılarını kartta gösterir' (($panelText -match '\$monthlySelected = Get-ComboReportPath \$monthlyCombo') -and ($panelText -match '\$monthlyReport = Get-ReportJson \$monthlyShownPath') -and ($panelText -match 'Set-SummaryBlock -Block \$monthlyBox -Text \$monthlyText'))
+    Ok 'panel aylık rapor seçimi değişince kartı hemen yeniler' ($panelText -match "(?s)CmbMonthlyReport'\)\.Add_SelectionChanged\(\{[\s\S]{0,600}?Update-Overview")
     Ok 'panel aylık sayaç kutularını gösteriyor' (($panelText -match 'x:Name="TxtMonthlyIncidentCount"') -and ($panelText -match 'x:Name="TxtMonthlyAutoRebootCount"') -and ($panelText -match 'x:Name="TxtMonthlyManualRebootCount"'))
     Ok 'Contract aylık rapor alanlarını eski JSON için varsayılanla tamamlıyor' (($contractText -match 'monthlyReportPath') -and ($contractText -match 'monthlyReportAt') -and ($contractText -match 'monthlySummary'))
     foreach ($code in (Get-FnCode $Host_ @('New-MonthlyDayRow', 'Merge-MonthlyEventList', 'Get-MonthlyStats', 'Get-MonthlyDigest'))) { Invoke-Expression $code }
@@ -1426,7 +1430,30 @@ if ($Section -eq 0 -or $Section -eq 3) {
     Add-Type -AssemblyName PresentationCore
     Add-Type -AssemblyName PresentationFramework
     $script:C = @{ Bg = '#0F1114'; Side = '#14161A'; Card = '#1A1D22'; Card2 = '#21252B'; Line = '#2A2F36'; Text = '#E8EAED'; Muted = '#98A0AA'; Accent = '#4C8DFF'; Ok = '#3FB950'; Warn = '#E3B341'; Bad = '#F85149'; Info = '#58A6FF' }
-    foreach ($code in (Get-FnCode $Panel @('Bx', 'Get-Json', 'Read-ConfigFile', 'Get-HostConfig', 'Get-RoleInfo', 'Get-StatusInfo', 'Get-Connections', 'Get-Actions', 'Invoke-Script', 'Get-WatchdogTaskState'))) { Invoke-Expression $code }
+    foreach ($code in (Get-FnCode $Panel @('Bx', 'Get-Json', 'Read-ConfigFile', 'Get-HostConfig', 'Get-RoleInfo', 'Get-StatusInfo', 'Get-Connections', 'Get-Actions', 'Invoke-Script', 'Get-WatchdogTaskState', 'Get-ReportJson', 'Format-ReportMoment', 'Get-ReportDateText'))) { Invoke-Expression $code }
+
+    # Kart, acilir listede secili raporu gostermeli: gecmis bir rapor secilince
+    # ozet/sayilar o raporun JSON'undan okunur (last-run.json'dan degil).
+    $cardDir = Join-Path $env:TEMP ('rw-report-card-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $cardDir | Out-Null
+    try {
+        $oldJson = Join-Path $cardDir 'daily-2026-10-17.json'
+        $newJson = Join-Path $cardDir 'daily-2026-10-18.json'
+        Set-Content -LiteralPath $oldJson -Encoding UTF8 -Value (@{
+                generated = '2026-10-18T00:00:00.0000000'; summary = ("Eski gün`r`nDurum: sağlıklı"); incidentCount = 2; rebootCount = 1
+            } | ConvertTo-Json)
+        Set-Content -LiteralPath $newJson -Encoding UTF8 -Value (@{
+                generated = '2026-10-19T00:00:00.0000000'; summary = 'Yeni gün'; incidentCount = 7; rebootCount = 3
+            } | ConvertTo-Json)
+        $oldReport = Get-ReportJson ([System.IO.Path]::ChangeExtension($oldJson, '.md'))
+        $newReport = Get-ReportJson ([System.IO.Path]::ChangeExtension($newJson, '.md'))
+        Ok 'seçili geçmiş raporun JSON özeti/sayaçları okunur' ($oldReport -and [int]$oldReport.incidentCount -eq 2 -and [int]$oldReport.rebootCount -eq 1 -and ([string]$oldReport.summary -notmatch 'Yeni gün'))
+        Ok 'farklı rapor seçimi farklı özet/sayaç getirir' ($newReport -and [int]$newReport.incidentCount -eq 7 -and [string]$oldReport.summary -ne [string]$newReport.summary)
+        Ok 'rapor üretim zamanı yerel biçime çevrilir' ((Format-ReportMoment '2026-10-18T00:00:00.0000000') -match '^\d{2}\.\d{2} \d{2}:\d{2}$')
+        Ok 'rapor JSON eşi yoksa tarih dosya adından okunur' (((Get-ReportDateText (Join-Path $cardDir 'daily-2026-10-17.md')) -eq '17.10.2026') -and ((Get-ReportDateText (Join-Path $cardDir 'monthly-2026-09.md')) -eq '09.2026'))
+    } finally {
+        Remove-Item -LiteralPath $cardDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 
     $hj = Get-Json $HostJson
     Ok 'host last-run.json okundu' ($null -ne $hj)
