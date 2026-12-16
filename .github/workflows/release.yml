@@ -1,0 +1,44 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build release ZIP
+        run: |
+          NAME="remote-watchdog-${GITHUB_REF_NAME}"
+          mkdir -p "dist/${NAME}"
+          git archive --format=tar HEAD | tar -x -C "dist/${NAME}"
+          (cd dist && zip -rq "${NAME}.zip" "${NAME}" && rm -rf "${NAME}")
+          sha256sum "dist/${NAME}.zip" > "dist/SHA256SUMS.txt"
+          cat "dist/SHA256SUMS.txt"
+
+      - name: Pick release notes
+        id: notes
+        run: |
+          F=".github/release-notes/${GITHUB_REF_NAME}.md"
+          if [ -f "$F" ]; then
+            echo "body_path=${F}" >> "$GITHUB_OUTPUT"
+            echo "generate=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "body_path=" >> "$GITHUB_OUTPUT"
+            echo "generate=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: ${{ steps.notes.outputs.body_path }}
+          generate_release_notes: ${{ steps.notes.outputs.generate }}
+          files: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
