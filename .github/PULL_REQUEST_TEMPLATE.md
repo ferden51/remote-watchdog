@@ -21,7 +21,7 @@ Gecti: 17 | Kaldi: 0
 - [ ] Yeni ayar eklendiyse `lib/Settings.ps1` içinde tanımlandı
 - [ ] `.ps1` dosyaları UTF-8 BOM ile kaydedildi
 - [ ] Gizli değer (token/chat id/heartbeat/parola/kullanıcı adı) eklemedim
-- [ ] `README.md` / `README.en.md` güncel
+- [ ] `README.md` / `README.tr.md` güncel
 
 ## İlgili konu
 <!-- Closes #12 gibi -->

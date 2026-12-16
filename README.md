@@ -1,232 +1,323 @@
-# remote-watchdog
+# RemoteWatchdog
 
-> English / Türkçe
->
-> [README.en.md](README.en.md) · License: [MIT](LICENSE) · Contributions: [CONTRIBUTING.md](CONTRIBUTING.md) / [CONTRIBUTING.en.md](CONTRIBUTING.en.md)
+[![tests](https://github.com/ferden51/remote-watchdog/actions/workflows/tests.yml/badge.svg)](https://github.com/ferden51/remote-watchdog/actions/workflows/tests.yml)
+![version](https://img.shields.io/badge/version-1.3.26-blue)
+![license](https://img.shields.io/badge/license-MIT-green)
+![PowerShell 5.1](https://img.shields.io/badge/PowerShell-5.1-5391FE?logo=powershell&logoColor=white)
+![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)
 
-RemoteWatchdog is a self-healing Windows watchdog for a remote PC. It detects connectivity and service problems, repairs the network in stages, reboots only when necessary, and keeps you informed via Telegram and healthchecks.
+**Run a remote Windows PC like a server.** A two-part PowerShell watchdog that detects what broke,
+repairs it in stages (restarting the machine only when that is the only cure) and tells you what
+happened — even when the machine itself is offline.
 
-RemoteWatchdog, uzaktaki bir Windows PC için kendi kendini iyileştiren bir watchdog'dur. Bağlantı ve servis sorunlarını tespit eder, ağ sorunlarını aşamalı şekilde onarır, sadece gerekli olduğunda yeniden başlatır ve Telegram/healthchecks üzerinden sizi bilgilendirir.
+![RemoteWatchdog tray panel](ui/preview-conn.png)
 
-## Overview / Genel bakış
+> Türkçe: [README.tr.md](README.tr.md) · Contributing: [CONTRIBUTING.en.md](CONTRIBUTING.en.md) · Security: [SECURITY.md](SECURITY.md) · License: [MIT](LICENSE)
 
-### English
+## Why this exists
 
-The project has two parts:
+Most remote-connection problems are not "the PC crashed" — they are "the machine is on, but you
+cannot reach it": DNS stopped resolving, DHCP did not renew, the network adapter wedged, Chrome
+Remote Desktop dropped its registration, or an automatic update rebooted the box at the wrong time.
+When that happens a plain uptime monitor only tells you it is down; you still have to drive to the
+machine.
 
-1. Host side: runs on the remote machine as SYSTEM and checks local Windows services, RDP/CRD, clock sync, network health, sleep/hibernate settings, and reboot policy.
-2. Client side: runs on your own PC and monitors whether the remote machine is reachable over TCP. If the link is down, it alerts you and can launch the remote desktop or browser automatically.
+RemoteWatchdog closes that loop with two layers:
 
-A tray panel exposes status, logs, actions, and repair flows, while the scripts are intentionally dependency-free and work with Windows PowerShell 5.1.
+1. **On-site (host):** runs as `SYSTEM` on the remote PC, checks services/clock/network/power, finds
+   the root cause, walks a repair ladder and pings outward after every run.
+2. **Remote (client):** runs on your own PC, watches the remote machine over TCP, alerts you on
+   disconnect and can open RDP or the browser automatically when the link is back.
 
-### Türkçe
+Everything runs on stock Windows with Windows PowerShell 5.1 — no modules, no agents, no build step.
 
-Proje iki parçadan oluşur:
+## How it compares
 
-1. Host tarafı: uzaktaki makinada SYSTEM olarak çalışır ve yerel Windows servisleri, RDP/CRD, saat senkronu, ağ sağlığı, uyku/hibernasyon ayarları ve yeniden başlatma politikasını kontrol eder.
-2. Client tarafı: kendi bilgisayarınızda çalışır ve uzaktaki makinenin TCP üzerinden erişilebilir olup olmadığını izler. Bağlantı koparsa sizi uyarır ve otomatik olarak uzak masaüstü veya tarayıcı açabilir.
+| Tool | What it does | What it does not do for a remote PC |
+| --- | --- | --- |
+| Task Scheduler | Runs a command on a schedule | No diagnosis, no staged repair, no out-of-band alert |
+| [Servy](https://github.com/aelassas/servy) / NSSM | Runs an app as a Windows service | No reachability checks or network repair |
+| [Uptime Kuma](https://github.com/louislam/uptime-kuma) / healthchecks.io | Tells you the machine is down | Tells you; does not repair or reconnect anything |
+| **RemoteWatchdog** | Local diagnosis, staged network repair, reboot policy, Telegram + healthchecks, client auto-open | UI text is Turkish (see [Roadmap](#roadmap)) |
 
-Tepsi paneli durum, günlük, işlemler ve onarım akışlarını gösterir; betikler kasıtlı olarak bağımlılık içermeden Windows PowerShell 5.1 ile çalışacak şekilde tasarlanmıştır.
+## What it does
 
-## What it does / Neler yapar
+| Module | Where it runs | Job |
+| --- | --- | --- |
+| `host/RemoteHostWatchdog.ps1` | Remote PC (as SYSTEM) | Checks CRD/RDP/clock/network/power, repairs the network in steps, configures services, sends heartbeats and Telegram alerts, reboots when justified |
+| `host/Protect-OpenDocuments.ps1` | Remote PC (user session) | Autosaves open Word/Excel documents, shortens AutoRecover, saves-and-closes before a reboot |
+| `host/Collect-Diagnostics.ps1` | Remote PC | 14 days of event log + network/DHCP/power analysis with a scored suspect list (read-only) |
+| `host/Enable-ConsoleAutoLogon.ps1` | Remote PC (admin) | Optional auto console logon after a reboot (stores the password in plain text - see warning) |
+| `client/RemoteClientWatchdog.ps1` | Your own PC | TCP reachability test, disconnect alert, automatic RDP/browser launch |
+| `ui/RemoteWatchdogPanel.ps1` | Both machines (user session) | System-tray control panel: status, pending work, all settings, forced-shutdown switch, logs, diagnostics |
 
-| Module / Modül | English summary / Türkçe özeti |
+Plus `lib/` (shared helpers, the data contract, settings definitions), `install/` (admin installers)
+and `tests/` (regression suites).
+
+## Requirements
+
+- Windows 10 or 11, Windows PowerShell 5.1 (built in).
+- Administrator on the remote PC to install the host. The client installs without admin.
+- No PowerShell modules, no Python, no Node, no build step. (Optional extras: `edge-tts` for the
+  natural Turkish voice, and the ready-made sound pack in `ui/sounds/` works out of the box.)
+
+## Quick start
+
+```powershell
+# 1. Get the code (git clone or download the release ZIP)
+git clone https://github.com/ferden51/remote-watchdog.git
+cd remote-watchdog
+
+# 2. Verify every script against the SHA256 manifest before running anything
+.\tools\Verify-Hashes.ps1
+
+# 3. Install on the remote PC (re-launches itself as Administrator)
+powershell -ExecutionPolicy Bypass -File .\install\Install-Host.ps1 -TelegramToken '123:ABC' -TelegramChatId '456'
+```
+
+> **Why no `irm ... | iex` one-liner?** Piping a remote script straight into an interpreter leaves you
+> no chance to verify it. RemoteWatchdog deliberately never asks you to do that: you inspect the files,
+> check them against `hashes.sha256.json`, and then run them.
+
+### Remote PC (host, needs Administrator)
+
+```powershell
+.\tools\Verify-Hashes.ps1
+powershell -ExecutionPolicy Bypass -File .\install\Install-Host.ps1 -TelegramToken '123:ABC' -TelegramChatId '456'
+```
+
+It produces a read-only diagnostics report first, installs the watchdog and document-saver tasks,
+registers the tray panel at logon, and finally tells you to re-register Google Chrome Remote Desktop at
+`https://remotedesktop.google.com/headless` (the one step a script cannot do). It re-launches itself as
+administrator when needed. Useful switches: `-DryRun`, `-KeepSleep` (laptop profile), `-SkipTray`.
+
+### Your own PC (client, no admin needed)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install\Install-Client.ps1 -Target '100.64.1.5:3389' -RdpFile 'C:\rdp\office.rdp' -TelegramToken '123:ABC' -TelegramChatId '456'
+```
+
+`Target` must be an address reachable *from that machine* (a Tailscale IP, for example - a public IP
+without port forwarding is not reachable). Without `Target`, only the Google/CRD signal path is tested.
+
+### Panel
+
+```powershell
+.\ui\RemoteWatchdogPanel.ps1                 # starts in the tray (double-click the icon = panel)
+.\ui\RemoteWatchdogPanel.ps1 -Install        # start automatically at logon
+.\ui\RemoteWatchdogPanel.ps1 -SelfTest       # build the UI, produce a PNG, exit (for testing)
+```
+
+The tray icon is colour-coded: green (healthy), red (problem), grey (no data). Four tabs: **Status**,
+**Pending work**, **Settings**, **Log**. The header shows the next automatic check as a live countdown
+(`Automatic: 03:24 (204 s)`) and a **"Repair network / internet"** button.
+
+## Repairing the network from the panel
+
+The button first tests network health (IP, DNS, HTTPS, Google signal). If everything is fine, no rung is
+applied at all. If not, it walks the rungs in order:
+
+1. flush DNS cache + restart Dnscache
+2. renew the DHCP lease
+3. reconnect Wi-Fi / bounce the network adapter
+4. restart Dhcp + NlaSvc and the adapter driver
+5. winsock + IPv4 reset (needs a reboot to take effect)
+
+A separate **"Repair network / internet" window** opens and streams the log lines **live** while the
+repair runs:
+
+```
+[WARN] elle ag onarimi basladi: panel istedi (username) (saatlim: False)
+[INFO] kademe 1/4 basliyor: DNS onbellegi temizleme + Dnscache servisi yeniden baslatma
+[INFO] kademe 1 uygulandi: DNS onbellegi temizlendi; Dnscache servisi yeniden baslatildi
+[INFO] ag onarimi bitti: basarili=True, kademe=1, sure=9 sn
+```
+
+The repair runs as SYSTEM, so a normal user in the panel still gets it **without a UAC prompt**: the
+panel writes `C:\ProgramData\RemoteWatchdog\repair-request.json` and one of two tasks picks it up.
+
+| Task | Trigger | Role |
+| --- | --- | --- |
+| `RemoteHostRepair` | on demand only (no trigger) | Starts immediately; used when the panel itself runs elevated |
+| `RemoteHostRepairWatch` | every 60 s | Applies the request if present, exits in ~1 s if not. This is the main path, because a normal user cannot start a SYSTEM task by name |
+
+Both are installed by `RemoteHostWatchdog.ps1 -Install` (removed by `-Uninstall`). The main check task
+uses `MultipleInstances=IgnoreNew`, so it cannot be started while a run is in progress - that is exactly
+why repair has its own tasks. `last-run.json` exposes `repairWatch: 1` when the 60 s watcher exists.
+
+## Restart policy
+
+| Time | Behaviour |
 | --- | --- |
-| `host/RemoteHostWatchdog.ps1` | Checks CRD/RDP/network/clock/power, repairs issues step-by-step, configures services, sends heartbeats and Telegram alerts, and reboots only when justified. / CRD/RDP/ağ/saat/güç kontrollerini yapar, sorunları aşamalı onarır, servisleri ayarlar, heartbeat ve Telegram uyarıları gönderir, gerekliyse yeniden başlatır. |
-| `host/Protect-OpenDocuments.ps1` | Auto-saves open Word/Excel documents and prevents a reboot from trampling unsaved work. / Açık Word/Excel belgelerini otomatik kaydeder ve yeniden başlatmanın kaydedilmemiş çalışma kaybına neden olmasını engeller. |
-| `host/Collect-Diagnostics.ps1` | Collects logs and network diagnostics, without modifying the system. / Sistemi değiştirmeden günlük ve ağ teşhis verilerini toplar. |
-| `client/RemoteClientWatchdog.ps1` | Tests reachability to the target, alerts on disconnect, and can open RDP/browser. / Hedefe erişimi test eder, kopma halinde uyarır ve RDP/tarayıcı açabilir. |
-| `ui/RemoteWatchdogPanel.ps1` | Tray app with status, logs, settings, pending work, and network repair actions. / Durum, günlük, ayarlar, bekleyen işler ve ağ onarımı işlemlerini içeren tepsi uygulaması. |
-| `lib/` | Shared helpers, JSON handling, TCP checks, settings contract, and normalization helpers. / Paylaşılan yardımcılar, JSON işlemleri, TCP kontrolleri, ayar sözleşmesi ve normalizasyon yardımcıları. |
-| `install/` | Host/client installers with hash verification and task registration. / Hash doğrulaması ve görev kaydı içeren kurulum betikleri. |
-| `tests/` | Regression tests to validate watchdog behavior and UI flows. / Watchdog davranışını ve arayüz akışını doğrulayan regresyon testleri. |
+| Outside blackout (daytime) | **No restart.** On-screen and Telegram notifications only; the decision stays with you. |
+| Blackout window (default 18:00 → 08:00) | Word/Excel/PPT are force-closed and the machine restarts (unsaved work may be lost; it is logged and reported to Telegram). |
+| Saturday/Sunday (`BlackoutFullDays`) | Force-close + restart. |
+| `RestartPolicy: always` / `never` | Ignore the blackout window / never restart. |
+| `ForceRestartAlways: true` | Force-close + restart at any hour. |
 
-## Installation / Kurulum
+Circuit breaker: `MaxRestartsPerDay` (3) and `RebootCooldownMinutes` (60). The machine is **not**
+restarted when `host.json` is missing (a reboot would not help), and not before `MinUptimeMinutes`
+after boot. Open documents can veto a reboot entirely (`OfficeAbortRebootIfUnsaved`).
 
-### English
+## Network loss protection
 
-Copy or clone the repository to the target machine, then verify the files before running anything:
+`host/Protect-OpenDocuments.ps1` runs every 2 minutes as `RemoteHostOfficeSaver`:
 
-```powershell
-.\tools\Verify-Hashes.ps1
-```
+- Word `Options.SaveInterval` and Excel `AutoRecoverInterval` are shortened to 3 minutes.
+- Every unsaved Word/Excel document **with a file path** is saved to disk. New/untitled (would need
+  *Save As*), read-only and shared documents are reported instead of saved, so the bot cannot lock the
+  machine with a dialog.
+- State is written to `C:\Windows\Temp\RemoteWatchdog-docs.json`; the watchdog reads it **before**
+  rebooting and skips the reboot if anything is unsaved.
 
-Then install the host or client:
+Check it manually: `.\Protect-OpenDocuments.ps1 -Status`.
 
-```powershell
-# Remote PC (host, Administrator required)
-powershell -ExecutionPolicy Bypass -File .\install\Install-Host.ps1 -TelegramToken '123:ABC' -TelegramChatId '456'
+## Signals that the machine is still alive
 
-# Your own PC (client, no admin required)
-powershell -ExecutionPolicy Bypass -File .\install\Install-Client.ps1 -Target '100.64.1.5:3389' -RdpFile 'C:\rdp\office.rdp' -TelegramToken '123:ABC' -TelegramChatId '456'
-```
+- **Telegram** - one message on state change, repeated every `AlertRepeatHours` while a problem lasts.
+  The token lives in `config.json`, DPAPI-encrypted (LocalMachine scope); the installer locks the folder
+  ACL down.
+- **healthchecks.io** - pass `-HeartbeatUrl https://hc-ping.com/<uuid>` and you get e-mail/call when the
+  ping stops. On failure, hit `<uuid>/fail`. Use `Period: 5m`, `Grace: 10m` (dead-man's switch).
+- **GitHub Actions** - `.github/workflows/machine-health.yml` pings from the outside every 30 minutes
+  and alerts via Telegram when the machine does not answer. This is the only layer that catches
+  "machine off / no internet", which no local watchdog can see. Set the repository secrets
+  `HEALTHCHECK_URL`, `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID`.
 
-### Türkçe
+## Audible alerts (voice + film effects)
 
-Depoyu hedef makinaya kopyala veya klonla, ardından hiçbir şeyi çalıştırmadan önce dosyaları doğrula:
+Every important event is announced in **two layers**: a ready-made effect first, then a short Turkish
+sentence (voice). The voice engine is tried in this order:
 
-```powershell
-.\tools\Verify-Hashes.ps1
-```
+1. **edge-tts → natural FEMALE Turkish voice (`tr-TR-EmelNeural`)** — Microsoft's official neural
+   voice, free, the most natural pronunciation. Install: `python -m pip install --user edge-tts`.
+   *Requires internet.* The panel calls it through the `tools\edge_tts_win.py` wrapper (edge-tts 7.x
+   uses aiodns, which on Windows requires `WindowsSelectorEventLoopPolicy`; without the wrapper the
+   process dies before producing any audio).
+2. **Piper TTS (local fallback)** — natural but **male**; works offline.
+   Install: `.\tools\Install-Voice.ps1` → `%LOCALAPPDATA%\RemoteWatchdog\voice`
+3. **Windows Turkish SAPI voice** — used when a Turkish text-to-speech pack is installed (Tolga/Emel).
+4. If none exists the panel stays **silent** — it never reads Turkish text with an English voice.
 
-Sonra host veya client kurulumunu çalıştır:
+Settings → Notification → `SesliBildirim` (on/off) and `SesliBildirimEdge` (cloud voice on/off; if
+off it goes straight to local Piper); tray *Silent mode* mutes it. The panel logs the engine it
+picked at startup. Check with `.\tools\Install-Voice.ps1 -Status`.
 
-```powershell
-# Uzak PC (host, Yönetici gerekli)
-powershell -ExecutionPolicy Bypass -File .\install\Install-Host.ps1 -TelegramToken '123:ABC' -TelegramChatId '456'
+The effects are shipped ready-made as `ui/sounds/*.wav` and are designed to sound like a sci-fi console:
+**clear** (attack under 2 ms), **sharp** (4 ms bright transient), **bright** (inharmonic metallic
+partials plus a short shimmer reverb) and **realistic** (sub layer, soft limiter, no clipping). The
+panel preloads them on first use, so there is no delay between the event and the sound; if a file or
+the audio device is missing it falls back to the Windows system sounds.
 
-# Kendi bilgisayarın (client, yönetici gerektirmez)
-powershell -ExecutionPolicy Bypass -File .\install\Install-Client.ps1 -Target '100.64.1.5:3389' -RdpFile 'C:\rdp\office.rdp' -TelegramToken '123:ABC' -TelegramChatId '456'
-```
+| Effect | When | Character |
+| --- | --- | --- |
+| `alert` | connection lost / critical alarm | 3-pulse klaxon, metallic edge, sub thump |
+| `warn` | warning: partial/failed repair, problem found by a manual check | two-note tense chime |
+| `ok` | confirmation: repair done, check clean | single bright glass ping |
+| `recover` | connection recovered | rising shimmer + double bright chime |
+| `repair` | repair in progress | sonar scan (repeated rising ping) |
+| `reboot` | reboot requested/detected | falling sweep + sub, sharp top blip |
+| `online` | system online (install/startup) | two-note glass bell + long tail |
+| `scan` | manual check started | two micro blips |
 
-> Security note / Güvenlik notu: the installer validates SHA256 values and aborts on mismatch. / kurulum betiği SHA256 doğrulamasını yapar ve uyumsuzlukta işlemi durdurur.
+Settings → Notification has **two independent switches**: `SesEfektleri` (the ready-made **wav**
+effects) and `SesliBildirim` (the **human voice**, Turkish announcement). Both are one click away in
+the tray menu — *Sesli anons (insan sesi)* and *Film efektleri (wav)* (their labels show the current
+state) — and *Ses testi* checks both at once. Tray *Silent mode* mutes both. Effect volume:
+`SesEfektleriVolume` (0-100, 0 = effects off). Regenerate or verify the pack with
+`.\tools\New-SoundPack.ps1` (`-List`, `-Verify`); the sound design lives in `tools/SfxSynth.cs`.
 
-## Panel / Tray panel
+> **Pronunciation note:** announcement texts are written **with Turkish characters** (`Bağlantı
+> düzeldi.`, `Ağ onarılıyor.`). ASCII spellings (`Baglanti duzeldi`) are read with English letter
+> sounds and break the Turkish pronunciation. Check names arrive ASCII from `last-run.json`, so
+> `ConvertTo-TtsText` maps them through a small dictionary (`Internet erisimi` → `İnternet erişimi`);
+> a general ASCII→diacritic conversion is deliberately **not** done (it would produce `ınternet`).
+> A trailing full stop is added to short sentences for prosody.
 
-### English
+## What a human must do (no script can)
 
-Start the tray panel directly:
+- **BIOS**: *Restore on AC Power Loss = Power On* and *Wake on LAN = Enabled*. If the machine does not
+  power on by itself after a power cut, software is irrelevant.
+- **Re-register Google CRD**: if `host.json` is gone the device disappears from the list. Visit
+  `https://remotedesktop.google.com/headless` → *Set up remote access* → get a PIN, then add the
+  machine under *Machines → +* on your side.
+- **RDP over the internet** needs port forwarding or a VPN (Tailscale is the easy option); opening the
+  Windows firewall rule alone does not expose anything.
+- **Windows Update**: set *active hours* / *maintenance window* so it does not restart mid-workday.
+- **Auto logon** (optional): `host/Enable-ConsoleAutoLogon.ps1` logs in automatically after a reboot and
+  stores the password in plain text. Use it only on networks you consider safe.
 
-```powershell
-.\ui\RemoteWatchdogPanel.ps1
-```
-
-Useful options:
-
-```powershell
-.\ui\RemoteWatchdogPanel.ps1 -Install
-.\ui\RemoteWatchdogPanel.ps1 -SelfTest
-```
-
-The tray icon changes color based on status: green = healthy, red = problem, gray = no data. It includes status, pending work, settings, and log tabs.
-
-### Türkçe
-
-Tepsi panelini doğrudan başlat:
-
-```powershell
-.\ui\RemoteWatchdogPanel.ps1
-```
-
-İşe yarar seçenekler:
-
-```powershell
-.\ui\RemoteWatchdogPanel.ps1 -Install
-.\ui\RemoteWatchdogPanel.ps1 -SelfTest
-```
-
-Tepsi simgesi duruma göre renk değiştirir: yeşil = sağlıklı, kırmızı = sorun, gri = veri yok. Durum, bekleyen işler, ayarlar ve günlük sekmeleri bulunur.
-
-## Repair flow / Onarım akışı
-
-### English
-
-When the panel triggers a repair, the remote machine tries the network recovery ladder in order:
-
-1. Flush DNS cache
-2. Renew DHCP lease
-3. Reconnect the adapter / network stack
-4. Restart critical services and driver path
-5. Reset Winsock / IPv4
-6. Reboot only if the failure is still present and policy allows it
-
-The repair runs as SYSTEM, so a user session can request it without a UAC prompt. The system writes a repair request to a file and a scheduled watcher task applies it.
-
-### Türkçe
-
-Panel bir onarım tetiklediğinde uzak makine ağ kurtarma basamaklarını sırayla dener:
-
-1. DNS önbelleğini temizle
-2. DHCP sözleşmesini yenile
-3. Ağ bağdaştırıcısını / ağ yığınını yeniden bağlat
-4. Kritik servisleri ve sürücü yolunu yeniden başlat
-5. Winsock / IPv4 sıfırla
-6. Hala sorun varsa ve politika izin veriyorsa sadece o zaman yeniden başlat
-
-Onarım SYSTEM hesabı ile çalışır; böylece kullanıcı oturumu UAC penceresi açmadan onarım isteyebilir. Sistem bir onarım isteğini dosyaya yazar ve zamanlanmış izleyici görevi bunu uygular.
-
-## Security / Güvenlik
-
-### English
-
-- Verify the repository files with `Verify-Hashes.ps1` before use.
-- Telegram token is stored in `config.json` securely when possible (DPAPI-backed handling for the Windows local machine scope).
-- Do not pass secrets directly on a command line where possible.
-- Keep the Windows host machine patched and the network path validated.
-
-### Türkçe
-
-- Kullanımdan önce dosyaları `Verify-Hashes.ps1` ile doğrula.
-- Telegram token, mümkün olduğunda `config.json` içinde güvenli şekilde tutulur (Windows yerel makine kapsamı için DPAPI destekli kullanım).
-- Gizli bilgileri mümkün olduğunca komut satırına doğrudan geçirme.
-- Windows host makinesini güncel tut ve ağ yolunu doğrula.
-
-## Health checks / Sağlık kontrolleri
-
-### English
-
-The watchdog can report health through Telegram and healthchecks.io, and the repo also includes a GitHub Actions workflow to ping the machine externally.
-
-### Reports / Raporlar
+## Reports
 
 The host writes two human-readable report families into `C:\ProgramData\RemoteWatchdog\diag`:
 
-| Report / Rapor | File / Dosya | Content / İçerik |
+| Report | Files | Content |
 | --- | --- | --- |
-| Daily / Günlük | `daily-YYYY-MM-DD.md` + `.json` | Last 24–40 hours: outages, real reboots, network inventory, human-readable diagnosis. / Son 24–40 saat: kesintiler, gerçek yeniden başlatmalar, ağ bilgileri, teşhis. |
-| Monthly / Aylık | `monthly-YYYY-MM.md` + `.json` | Month statistics: how many faults, how many restarts, how many were manual open/close, downtime totals, daily breakdown. / Ay istatistikleri: kaç arıza, kaç restart, kaçı elle aç-kapa, kesinti süreleri, günlük dağılım. |
+| Daily | `daily-YYYY-MM-DD.md` + `.json` | Last 24–40 hours: outages, real reboots (automatic vs. manual), live network inventory, human-readable diagnosis. |
+| Monthly | `monthly-YYYY-MM.md` + `.json` | Month statistics: how many faults, how many reboots, **how many of those were manual open/close**, manual repair count, total/average/longest downtime, per-day breakdown, fault-class distribution, worst days. |
 
-Both are refreshed daily after 08:00 local time and can be opened from the tray panel ("Genel durum" → *Günlük özet* / *Aylık istatistik* → **Raporu aç**). The dropdown next to each button lists past daily/monthly reports; the daily "Önemli olaylar" list is chronological (oldest first). / İkisi de yerel saatle 08:00 sonrasında günlük olarak yenilenir ve tepsi panelinden açılabilir; düğmenin yanındaki listeden geçmiş raporlar seçilebilir.
+Both are refreshed daily after 08:00 local time. When the month turns, the previous
+month is **closed**: its period is pinned to the end of that month and the numbers are
+frozen. Both reports can be opened from the tray panel (*Genel durum* → *Günlük özet* /
+*Aylık istatistik* → **Raporu aç**).
 
-### Türkçe
+> The monthly counters are produced by the **same** log parser as the daily report, so the
+> two can never disagree. If log rotation already deleted the first days of a month, the
+> records cached in the previously written monthly report are merged back in.
 
-Watchdog, Telegram ve healthchecks.io üzerinden sağlık bildirimi yapabilir; ayrıca repo içinde makinayı harici olarak yoklayan bir GitHub Actions akışı da bulunur.
+## Data contract
 
-### Raporlar
+`last-run.json` is written **only** through `lib/Contract.ps1` (`Write-Status`, stamped with
+`schemaVersion`) and read **only** through `Read-Status`. The reader normalises older or unversioned
+files, so an old panel can read a new file and a new panel can read an old one. Keep it that way: it is
+what lets the panel and the watchdog be updated independently on two different machines.
 
-Host, `C:\ProgramData\RemoteWatchdog\diag` klasörüne iki tane insan dili rapor yazar:
-
-- **Günlük rapor** (`daily-YYYY-MM-DD.md` + `.json`): son 24–40 saatteki ağ kesintileri,
-  gerçek yeniden başlatmalar, ağ bilgileri ve teşhis.
-- **Aylık istatistik raporu** (`monthly-YYYY-MM.md` + `.json`): ay içinde **kaç defa arıza
-  verildiği**, **kaç defa yeniden başlatıldığı** ve bunların **ne kadarının elle
-  (kapatma/açma) yapıldığı**, toplam/ortalama/en uzun kesinti süresi, gün bazlı
-  dağılım, arıza sınıfı ve en sorunlu günler.
-
-İkisi de yerel saatle 08:00 sonrasında günlük olarak yenilenir; ay değiştiğinde önceki
-ayın raporu kapanır ve sayıları dondurulur. Panelden "Genel durum" sayfasındaki
-**Günlük özet** ve **Aylık istatistik** kartlarındaki "Raporu aç" düğmesiyle açılır.
-Kartlardaki açılır listeden **geçmiş günlük ve aylık raporlar** da seçilip açılabilir.
-Günlük rapordaki "Önemli olaylar" listesi eskiden yeniye (kronolojik) sıralanır.
-
-## Contributing / Katkı
-
-- See [CONTRIBUTING.md](CONTRIBUTING.md) for project rules and pull-request flow.
-- [CONTRIBUTING.en.md](CONTRIBUTING.en.md) is the English version.
-- Gelişime katkıda bulunmak için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına bak.
-
-## License / Lisans
-
-This project is licensed under the MIT License. See [LICENSE](LICENSE).
-
-Bu proje MIT Lisansı altında lisanslanmıştır. [LICENSE](LICENSE) dosyasına bakın.
-
-## Quick start / Hızlı başlangıç
-
-### English
+## Uninstall
 
 ```powershell
-.\tools\Verify-Hashes.ps1
-powershell -ExecutionPolicy Bypass -File .\install\Install-Host.ps1 -TelegramToken '123:ABC' -TelegramChatId '456'
-.\ui\RemoteWatchdogPanel.ps1
+# Remote PC (Administrator): removes all scheduled tasks, keeps config and logs
+powershell -ExecutionPolicy Bypass -File .\host\RemoteHostWatchdog.ps1 -Uninstall
+
+# Your own PC: removes the client task
+powershell -ExecutionPolicy Bypass -File .\client\RemoteClientWatchdog.ps1 -Uninstall
 ```
 
-### Türkçe
+The host uninstaller removes the watchdog, document-saver, repair and fast-probe tasks and keeps your
+data. If you want a clean slate afterwards, delete `C:\ProgramData\RemoteWatchdog` (host config, logs
+and the installed runtime copy in `app\`) or `%LOCALAPPDATA%\RemoteClientWatchdog` (client) yourself.
+
+## Tests
 
 ```powershell
-.\tools\Verify-Hashes.ps1
-powershell -ExecutionPolicy Bypass -File .\install\Install-Host.ps1 -TelegramToken '123:ABC' -TelegramChatId '456'
-.\ui\RemoteWatchdogPanel.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-All.ps1        # read-only regression suite
+powershell -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-UI.ps1    # WPF panel checks
+powershell -NoProfile -ExecutionPolicy Bypass -STA -File .\ui\RemoteWatchdogPanel.ps1 -SelfTest -PreviewPath out.png
 ```
 
-This README is intentionally bilingual so both English and Turkish readers have the same operational guidance. / Bu README kasıtlı olarak çift dillidir; böylece hem İngilizce hem Türkçe okuyucular aynı operasyonel rehbere sahip olur.
+`Test-All.ps1` reads real system state (`C:\ProgramData\RemoteWatchdog\last-run.json`) but never changes
+anything. Both suites run automatically on every push and pull request (`.github/workflows/tests.yml`).
+
+## Roadmap
+
+- English UI option (the panel and alerts are Turkish today).
+- A signed MSI/EXE installer and winget package.
+- More repair rungs and per-adapter tuning.
+
+Ideas and bug reports are welcome — open an issue using the templates.
+
+## Security
+
+- Verify files with `.\tools\Verify-Hashes.ps1` before running them; installers also verify SHA256 and
+  abort on mismatch. Only use `-SkipHash` for a copy you already trust.
+- The Telegram bot token is stored DPAPI-encrypted in `config.json` (LocalMachine scope) and is never
+  passed on the command line by the installer. Diagnostics never modify the system.
+- Report vulnerabilities privately — see [SECURITY.md](SECURITY.md); please do not open a public issue.
+
+## Contributing
+
+Read [CONTRIBUTING.en.md](CONTRIBUTING.en.md) first (code rules, PowerShell/WPF pitfalls, PR flow).
+The Turkish version is [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

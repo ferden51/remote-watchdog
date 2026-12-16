@@ -69,7 +69,7 @@ temiz bir runner'da çalışır, çünkü iş akışı önce `ProgramData\Remote
    - UI'yi bloklamayın: uzun işler `DispatcherTimer` + olay tabanlı akışla yapılır, `Start-Sleep` ile
      beklenmez (aksi halde WPF çizilmez).
 6. **Kod yorumları ve hata mesajları Türkçe kalabilir**; kullanıcıya görünen metinler Türkçedir.
-   İngilizce dokümantasyon `README.en.md` / `CONTRIBUTING.en.md` içindedir.
+   İngilizce dokümantasyon `README.md` / `CONTRIBUTING.en.md` içindedir; Türkçe README `README.tr.md`.
 7. Test eklerken: `tests/Test-All.ps1` içine `Ok 'ad: aciklama' (<koşul>)` kalıbıyla ekleyin; testler
    kendi makinenizin durumuna bağlı olmamalı, koşulu açıkça yazmalıdır.
 
@@ -78,7 +78,7 @@ temiz bir runner'da çalışır, çünkü iş akışı önce `ProgramData\Remote
 1. Konu (issue) açın ya da mevcut bir konuya bağlanın — kapsam dışı değişiklikler için önce konuşun.
 2. Konu/feature dalı açın (`git switch -c feat/konu`).
 3. Yukarıdaki üç komutu da çalıştırıp çıktıyı PR açıklamasına yapıştırın.
-4. **Davranış değiştiriyorsanız** `README.md` (ve `README.en.md`) ilgili bölümünü güncelleyin.
+4. **Davranış değiştiriyorsanız** `README.md` (İngilizce) ve `README.tr.md` (Türkçe) ilgili bölümünü güncelleyin.
 5. PR açıklamasında: neyi değiştirdiğiniz, neden, hangi testlerin çalıştığı, geriye dönük uyum
    (varsa `schemaVersion` etkisi).
 

@@ -12,4 +12,4 @@ name: Feature request / Özellik isteği
 ## Kapsam notu
 - [ ] Windows + PowerShell 5.1 uyumlu olmalı
 - [ ] Yeni ayar ise `lib/Settings.ps1` içindeki `$script:Defs` tablosuna eklenecek
-- [ ] Davranış değişiyorsa `README.md` / `README.en.md` güncellenecek
+- [ ] Davranış değişiyorsa `README.md` / `README.tr.md` güncellenecek

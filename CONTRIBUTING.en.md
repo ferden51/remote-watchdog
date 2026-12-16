@@ -70,8 +70,8 @@ nothing. It also runs in CI on a clean runner, because the workflow prepares tha
    - Never block the UI thread: long work uses a `DispatcherTimer` and event-driven flow, not
      `Start-Sleep`, otherwise WPF stops painting. Test code that needs timers must pump the dispatcher
      (`Wait-Dispatcher`).
-6. **User-visible strings are Turkish**; that is fine. English documentation lives in `README.en.md` /
-   `CONTRIBUTING.en.md`.
+6. **User-visible strings are Turkish**; that is fine. English documentation lives in `README.md` /
+   `CONTRIBUTING.en.md`; the Turkish README is `README.tr.md`.
 7. **Tests**: add rows to `tests/Test-All.ps1` as `Ok 'name: description' (<condition>)`. A test must not
    depend on your machine's state without stating the condition.
 
@@ -80,7 +80,7 @@ nothing. It also runs in CI on a clean runner, because the workflow prepares tha
 1. Open an issue first (or link one). Out-of-scope changes are worth discussing before you write them.
 2. Branch: `git switch -c feat/short-topic`.
 3. Run the three commands above and paste the output into the PR description.
-4. If behaviour changes, update `README.md` **and** `README.en.md`.
+4. If behaviour changes, update `README.md` (English) **and** `README.tr.md` (Turkish).
 5. PR description must state: what changed, why, which tests ran, and any compatibility impact
    (a `schemaVersion` bump with a backward-compatible reader).
 
