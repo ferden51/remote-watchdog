@@ -10,7 +10,7 @@
 repairs it in stages (restarting the machine only when that is the only cure) and tells you what
 happened — even when the machine itself is offline.
 
-![RemoteWatchdog tray panel](ui/preview-conn.png)
+![RemoteWatchdog tray panel](docs/assets/panel.png)
 
 > Türkçe: [README.tr.md](README.tr.md) · Contributing: [CONTRIBUTING.en.md](CONTRIBUTING.en.md) · Security: [SECURITY.md](SECURITY.md) · License: [MIT](LICENSE)
 

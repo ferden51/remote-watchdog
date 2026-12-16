@@ -10,7 +10,7 @@
 bozulduğunu tespit eder, sorunu aşamalı olarak onarır (yeniden başlatma yalnızca tek çare olduğunda
 yapılır) ve başınıza geleni anlatır — makine tamamen çevrimdışıyken bile.
 
-![RemoteWatchdog tepsi paneli](ui/preview-conn.png)
+![RemoteWatchdog tepsi paneli](docs/assets/panel.png)
 
 > English: [README.md](README.md) · Katkı: [CONTRIBUTING.md](CONTRIBUTING.md) · Güvenlik: [SECURITY.md](SECURITY.md) · Lisans: [MIT](LICENSE)
 

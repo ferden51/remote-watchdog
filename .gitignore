@@ -14,3 +14,6 @@ repair-request.json
 last-run.json
 *.png
 .kilo/
+
+# Landing/README screenshot (docs site asset)
+!docs/assets/*.png
